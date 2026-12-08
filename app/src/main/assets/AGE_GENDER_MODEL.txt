@@ -1,0 +1,12 @@
+PUT YOUR GENDER/AGE MODEL HERE
+==============================
+
+File name: age_gender.tflite
+
+Expected model format (float32):
+  - Input  : [1, 64, 64, 3], RGB, pixel values in [0..1]
+  - Output 0 : [1, 2] -> [Male, Female] (logits or softmax)
+  - Output 1 (optional) : [1, 1] age in years, OR [1, N] age buckets
+
+If this file is missing, the app automatically falls back to a heuristic
+label (Male/Female/Child) and does NOT crash.
