@@ -818,81 +818,102 @@ fun CameraScreen() {
             )
         }
 
-        // SYSTEM TOP = FEATURE CONTROLS
-        Box(
+        // SYSTEM TOP = FEATURE CONTROLS & RECORDING TIMER
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .align(Alignment.TopCenter)
                 .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
                 .alpha(if (controlsDimmed) 0.4f else 1f)
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Left: Flash toggle
-            GlassIconButton(
-                icon = when (flashMode) {
-                    ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
-                    ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
-                    else -> Icons.Default.FlashOff
-                },
-                contentDescription = "Flash",
-                tint = if (flashMode != ImageCapture.FLASH_MODE_OFF) Accent else Color.White,
-                rotation = animatedUiRotation,
-                onClick = {
-                    controlsDimmed = false
-                    flashMode = when (flashMode) {
-                        ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                        ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                        else -> ImageCapture.FLASH_MODE_OFF
-                    }
-                    prefs.edit().putInt("flash_mode", flashMode).apply()
-                    imageCapture?.flashMode = flashMode
-                    camera?.cameraControl?.enableTorch(flashMode == ImageCapture.FLASH_MODE_ON)
-                },
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
-
-            // Right: Stat Chips (Face count / Vehicle count / YouTube live toggles)
-            Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier.fillMaxWidth()
             ) {
-                val totalFaces = maleCount + femaleCount + childCount
-                val totalVehicles = carCount + truckCount + autoCount + tractorCount + busCount + twoWheelerCount
-
-                GlassChip(
-                    text = if (faceCountEnabled) "👤 $totalFaces" else "👤",
-                    textColor = if (faceCountEnabled) Accent else Color.White.copy(alpha = 0.7f),
-                    borderColor = if (faceCountEnabled) Accent.copy(alpha = 0.6f) else null,
+                // Left: Flash toggle
+                GlassIconButton(
+                    icon = when (flashMode) {
+                        ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
+                        ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
+                        else -> Icons.Default.FlashOff
+                    },
+                    contentDescription = "Flash",
+                    tint = if (flashMode != ImageCapture.FLASH_MODE_OFF) Accent else Color.White,
                     rotation = animatedUiRotation,
                     onClick = {
                         controlsDimmed = false
-                        faceCountEnabled = !faceCountEnabled
-                        prefs.edit().putBoolean("face_count_enabled", faceCountEnabled).apply()
-                    }
+                        flashMode = when (flashMode) {
+                            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                            else -> ImageCapture.FLASH_MODE_OFF
+                        }
+                        prefs.edit().putInt("flash_mode", flashMode).apply()
+                        imageCapture?.flashMode = flashMode
+                        camera?.cameraControl?.enableTorch(flashMode == ImageCapture.FLASH_MODE_ON)
+                    },
+                    modifier = Modifier.align(Alignment.CenterStart)
                 )
 
-                GlassChip(
-                    text = if (vehicleCountEnabled) "🚗 $totalVehicles" else "🚗",
-                    textColor = if (vehicleCountEnabled) Accent else Color.White.copy(alpha = 0.7f),
-                    borderColor = if (vehicleCountEnabled) Accent.copy(alpha = 0.6f) else null,
-                    rotation = animatedUiRotation,
-                    onClick = {
-                        controlsDimmed = false
-                        vehicleCountEnabled = !vehicleCountEnabled
-                        prefs.edit().putBoolean("vehicle_count_enabled", vehicleCountEnabled).apply()
-                    }
-                )
+                // Right: Stat Chips (Face count / Vehicle count / YouTube live toggles)
+                Row(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val totalFaces = maleCount + femaleCount + childCount
+                    val totalVehicles = carCount + truckCount + autoCount + tractorCount + busCount + twoWheelerCount
 
+                    GlassChip(
+                        text = if (faceCountEnabled) "👤 $totalFaces" else "👤",
+                        textColor = if (faceCountEnabled) Accent else Color.White.copy(alpha = 0.7f),
+                        borderColor = if (faceCountEnabled) Accent.copy(alpha = 0.6f) else null,
+                        rotation = animatedUiRotation,
+                        onClick = {
+                            controlsDimmed = false
+                            faceCountEnabled = !faceCountEnabled
+                            prefs.edit().putBoolean("face_count_enabled", faceCountEnabled).apply()
+                        }
+                    )
+
+                    GlassChip(
+                        text = if (vehicleCountEnabled) "🚗 $totalVehicles" else "🚗",
+                        textColor = if (vehicleCountEnabled) Accent else Color.White.copy(alpha = 0.7f),
+                        borderColor = if (vehicleCountEnabled) Accent.copy(alpha = 0.6f) else null,
+                        rotation = animatedUiRotation,
+                        onClick = {
+                            controlsDimmed = false
+                            vehicleCountEnabled = !vehicleCountEnabled
+                            prefs.edit().putBoolean("vehicle_count_enabled", vehicleCountEnabled).apply()
+                        }
+                    )
+
+                    GlassChip(
+                        text = if (youtubeLive) "🔴 LIVE" else "LIVE",
+                        textColor = if (youtubeLive) Color(0xFFFF1744) else Color.White.copy(alpha = 0.7f),
+                        borderColor = if (youtubeLive) Color(0xFFFF1744).copy(alpha = 0.6f) else null,
+                        rotation = animatedUiRotation,
+                        onClick = {
+                            controlsDimmed = false
+                            youtubeLive = !youtubeLive
+                            prefs.edit().putBoolean("youtube_live", youtubeLive).apply()
+                        }
+                    )
+                }
+            }
+
+            // Top Center Recording Timer Pill (directly below Feature Controls bar)
+            if (isRecording) {
+                Spacer(modifier = Modifier.height(10.dp))
+                val minutes = recordingTimeSeconds / 60
+                val seconds = recordingTimeSeconds % 60
+                val timeString = String.format(Locale.US, "%02d:%02d", minutes, seconds)
                 GlassChip(
-                    text = if (youtubeLive) "🔴 LIVE" else "LIVE",
-                    textColor = if (youtubeLive) Color(0xFFFF1744) else Color.White.copy(alpha = 0.7f),
-                    borderColor = if (youtubeLive) Color(0xFFFF1744).copy(alpha = 0.6f) else null,
-                    rotation = animatedUiRotation,
-                    onClick = {
-                        controlsDimmed = false
-                        youtubeLive = !youtubeLive
-                        prefs.edit().putBoolean("youtube_live", youtubeLive).apply()
-                    }
+                    text = if (isPaused) "⏸ $timeString" else "● $timeString",
+                    textColor = if (isPaused) Accent else Color(0xFFFF1744),
+                    backgroundColor = Color.Black.copy(alpha = 0.75f),
+                    borderColor = if (isPaused) Accent.copy(alpha = 0.7f) else Color(0xFFFF1744).copy(alpha = 0.7f),
+                    rotation = animatedUiRotation
                 )
             }
         }
@@ -1019,38 +1040,24 @@ fun CameraScreen() {
                     )
                 }
 
-                // Right Slot: Camera Switch (when not recording) or Recording Timer Pill (when recording)
-                if (isRecording) {
-                    val minutes = recordingTimeSeconds / 60
-                    val seconds = recordingTimeSeconds % 60
-                    val timeString = String.format(Locale.US, "%02d:%02d", minutes, seconds)
-                    GlassChip(
-                        text = if (isPaused) "⏸ $timeString" else "● $timeString",
-                        textColor = if (isPaused) Accent else Color(0xFFFF1744),
-                        backgroundColor = Color.Black.copy(alpha = 0.65f),
-                        borderColor = if (isPaused) Accent.copy(alpha = 0.6f) else Color(0xFFFF1744).copy(alpha = 0.6f),
-                        rotation = animatedUiRotation,
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                } else {
-                    GlassIconButton(
-                        icon = Icons.Default.Cameraswitch,
-                        contentDescription = "Switch Camera",
-                        tint = Color.White,
-                        rotation = animatedUiRotation,
-                        onClick = {
-                            controlsDimmed = false
-                            if (!isRecording) {
-                                lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                                    CameraSelector.LENS_FACING_FRONT
-                                } else {
-                                    CameraSelector.LENS_FACING_BACK
-                                }
+                // Right Slot: Switch Camera Button
+                GlassIconButton(
+                    icon = Icons.Default.Cameraswitch,
+                    contentDescription = "Switch Camera",
+                    tint = Color.White,
+                    rotation = animatedUiRotation,
+                    onClick = {
+                        controlsDimmed = false
+                        if (!isRecording) {
+                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                                CameraSelector.LENS_FACING_FRONT
+                            } else {
+                                CameraSelector.LENS_FACING_BACK
                             }
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd)
-                    )
-                }
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
             }
         }
 
