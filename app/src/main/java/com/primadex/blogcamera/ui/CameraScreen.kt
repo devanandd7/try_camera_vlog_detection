@@ -275,7 +275,9 @@ fun CameraScreen() {
     val cameraProviderFuture = remember { ProcessCameraProvider.getInstance(context) }
     val faceDetector = remember {
         val options = FaceDetectorOptions.Builder()
-            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
+            .setMinFaceSize(0.12f)
             .enableTracking()
             .build()
         FaceDetection.getClient(options)
@@ -462,6 +464,21 @@ fun CameraScreen() {
                                 for (face in faces) {
                                     val rawId = face.trackingId
                                     val box = face.boundingBox
+                                    val boxWidth = box.width()
+                                    val boxHeight = box.height()
+                                    val aspectRatio = if (boxHeight > 0) boxWidth.toFloat() / boxHeight.toFloat() else 0f
+
+                                    // Filter out non-human random object false positives:
+                                    // Human face width:height aspect ratio is strictly ~0.45 to ~1.35.
+                                    val isValidFaceShape = boxWidth >= 40 && boxHeight >= 40 && aspectRatio in 0.45f..1.35f
+                                    val leftEyeProb = face.leftEyeOpenProbability ?: -1f
+                                    val rightEyeProb = face.rightEyeOpenProbability ?: -1f
+                                    val smileProb = face.smilingProbability ?: -1f
+                                    val hasFaceFeatures = leftEyeProb >= 0f || rightEyeProb >= 0f || smileProb >= 0f
+
+                                    if (!isValidFaceShape) continue
+                                    if (rawId == null && !hasFaceFeatures) continue
+
                                     val id = rawId ?: (box.centerX() * 31 + box.centerY()).let { if (it < 0) -it else it }
                                     val crop = cropFace(frameBitmap, box)
                                     val ga = crop?.let { genderAgeClassifier.classify(it) }

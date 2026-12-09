@@ -689,6 +689,17 @@ private fun listFaceImages(facesDir: File): List<File> {
                 else -> emptyList()
             }
         }
+        ?.filter { file ->
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, options)
+            val w = options.outWidth
+            val h = options.outHeight
+            if (w <= 0 || h <= 0) false
+            else {
+                val ratio = w.toFloat() / h.toFloat()
+                w >= 30 && h >= 30 && ratio in 0.4f..1.5f
+            }
+        }
         ?.sortedByDescending { it.lastModified() }
         ?: emptyList()
 }
