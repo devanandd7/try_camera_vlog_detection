@@ -11,6 +11,8 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.camera.core.*
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -34,16 +36,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.tasks.Task
@@ -100,6 +108,9 @@ private const val MIN_FACE_CLOSENESS_PCT = 0.5f
 private const val MIN_VEHICLE_CLARITY = 20.0
 private const val MIN_VEHICLE_CLOSENESS_PCT = 0.3f
 
+// Accent color for active controls (transparent overlay UI).
+private val Accent = Color(0xFFFFC107)
+
 @Composable
 fun CameraScreen() {
     val context = LocalContext.current
@@ -123,13 +134,21 @@ fun CameraScreen() {
         dir
     }
 
+    val prefs = remember { context.getSharedPreferences("vlogcam_prefs", Context.MODE_PRIVATE) }
+
     var cameraMode by remember { mutableStateOf(CameraMode.PHOTO) }
     var lensFacing by remember { mutableIntStateOf(CameraSelector.LENS_FACING_BACK) }
-    var flashMode by remember { mutableIntStateOf(ImageCapture.FLASH_MODE_OFF) }
+    var flashMode by remember { mutableIntStateOf(prefs.getInt("flash_mode", ImageCapture.FLASH_MODE_OFF)) }
+    var faceCountEnabled by remember { mutableStateOf(prefs.getBoolean("face_count_enabled", true)) }
+    var vehicleCountEnabled by remember { mutableStateOf(prefs.getBoolean("vehicle_count_enabled", true)) }
+    var youtubeLive by remember { mutableStateOf(prefs.getBoolean("youtube_live", false)) }
     var lastCapturedUri by remember { mutableStateOf<Uri?>(null) }
     var uploadedUri by remember { mutableStateOf<Uri?>(null) }
     var showComparisonDialog by remember { mutableStateOf(false) }
     var showGalleryViewer by remember { mutableStateOf(false) }
+
+    // Optional: dim controls after 3s of inactivity while recording.
+    var controlsDimmed by remember { mutableStateOf(false) }
 
     // ML Face stats & live bounding boxes
     var detectedFaces by remember { mutableStateOf<List<DetectedFaceInfo>>(emptyList()) }
@@ -180,6 +199,18 @@ fun CameraScreen() {
             recordingTimeSeconds = 0
             isPaused = false
         }
+    }
+
+    // Auto-dim controls after 3s of inactivity while recording.
+    LaunchedEffect(isRecording) {
+        while (isRecording) {
+            delay(3000)
+            controlsDimmed = true
+            while (controlsDimmed && isRecording) {
+                delay(200)
+            }
+        }
+        controlsDimmed = false
     }
 
     var camera by remember { mutableStateOf<Camera?>(null) }
@@ -250,6 +281,7 @@ fun CameraScreen() {
             .background(Color.Black)
             .pointerInput(Unit) {
                 detectTapGestures(
+                    onPress = { controlsDimmed = false },
                     onTap = { offset ->
                         val factory = previewView.meteringPointFactory
                         val point = factory.createPoint(offset.x, offset.y)
@@ -658,213 +690,125 @@ fun CameraScreen() {
             )
         }
 
-        // Top Control Bar (Flash, Title, ML Stats HUD, Upload/Compare)
-        Column(
+        // SYSTEM TOP = FEATURE CONTROLS (fully transparent, no background)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(16.dp)
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                .alpha(if (controlsDimmed) 0.4f else 1f)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
+            // Left: Flash toggle
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.align(Alignment.CenterStart),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (cameraMode == CameraMode.PHOTO) {
-                    IconButton(
-                        onClick = {
-                            flashMode = when (flashMode) {
-                                ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                                else -> ImageCapture.FLASH_MODE_OFF
-                            }
-                            imageCapture?.flashMode = flashMode
-                            camera?.cameraControl?.enableTorch(flashMode == ImageCapture.FLASH_MODE_ON)
-                        },
-                        modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.4f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = when (flashMode) {
-                                ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
-                                ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
-                                else -> Icons.Default.FlashOff
-                            },
-                            contentDescription = "Flash Mode",
-                            tint = Color.White
-                        )
+                BarIcon(
+                    icon = when (flashMode) {
+                        ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
+                        ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
+                        else -> Icons.Default.FlashOff
+                    },
+                    contentDescription = "Flash",
+                    tint = if (flashMode != ImageCapture.FLASH_MODE_OFF) Accent else Color.White,
+                    onClick = {
+                        controlsDimmed = false
+                        flashMode = when (flashMode) {
+                            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                            else -> ImageCapture.FLASH_MODE_OFF
+                        }
+                        prefs.edit().putInt("flash_mode", flashMode).apply()
+                        imageCapture?.flashMode = flashMode
+                        camera?.cameraControl?.enableTorch(flashMode == ImageCapture.FLASH_MODE_ON)
                     }
-                } else {
-                    Spacer(modifier = Modifier.width(48.dp))
-                }
+                )
+            }
 
-                if (isRecording) {
-                    val minutes = recordingTimeSeconds / 60
-                    val seconds = recordingTimeSeconds % 60
-                    val timeString = String.format(Locale.US, "%02d:%02d", minutes, seconds)
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .background(Color.Red.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isPaused) "PAUSED ($timeString)" else "REC $timeString",
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                } else {
-                    Text(
-                        text = if (cameraMode == CameraMode.PHOTO) "VlogCam + Full ML" else "VlogCam (Video Mode)",
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium
-                    )
+            // Center: Photo / Video mode switch (text only)
+            Row(
+                modifier = Modifier.align(Alignment.Center),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val photoColor by animateColorAsState(
+                    if (cameraMode == CameraMode.PHOTO) Accent else Color.White, tween(180), label = "photo"
+                )
+                val videoColor by animateColorAsState(
+                    if (cameraMode == CameraMode.VIDEO) Accent else Color.White, tween(180), label = "video"
+                )
+                BarText("Photo", photoColor) {
+                    if (!isRecording) { controlsDimmed = false; cameraMode = CameraMode.PHOTO }
                 }
-
-                IconButton(
-                    onClick = { imagePickerLauncher.launch("image/*") },
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.4f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Upload,
-                        contentDescription = "Upload Reference Image",
-                        tint = Color.White
-                    )
+                BarText("Video", videoColor) {
+                    if (!isRecording) { controlsDimmed = false; cameraMode = CameraMode.VIDEO }
                 }
             }
 
-            // Expanded Live ML Stats HUD (Visible in both Photo and Video modes)
-            if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+            // Right: Face count / Vehicle count / YouTube live toggles
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val totalFaces = maleCount + femaleCount + childCount
                 val totalVehicles = carCount + truckCount + autoCount + tractorCount + busCount + twoWheelerCount
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
-                        .padding(6.dp),
-                    horizontalArrangement = Arrangement.SpaceAround
-                ) {
-                    Text("👨 $maleCount", color = Color.Cyan, style = MaterialTheme.typography.labelSmall)
-                    Text("👩 $femaleCount", color = Color.Magenta, style = MaterialTheme.typography.labelSmall)
-                    Text("👶 $childCount", color = Color.Green, style = MaterialTheme.typography.labelSmall)
-                    Text("🚗 Vehicles($totalVehicles): Car:$carCount, Trk:$truckCount, Auto:$autoCount, Bus:$busCount, Trc:$tractorCount", color = Color.Yellow, style = MaterialTheme.typography.labelSmall)
-                    Text("🔍 ${String.format(Locale.US, "%.1f", currentZoomRatio)}x", color = Color.White, style = MaterialTheme.typography.labelSmall)
+                val faceColor by animateColorAsState(if (faceCountEnabled) Accent else Color.White, tween(180), label = "face")
+                val vehColor by animateColorAsState(if (vehicleCountEnabled) Accent else Color.White, tween(180), label = "veh")
+                val liveColor by animateColorAsState(if (youtubeLive) Color(0xFFFF1744) else Color.White, tween(180), label = "live")
+
+                BarText(if (faceCountEnabled) "👤 $totalFaces" else "👤", faceColor) {
+                    controlsDimmed = false
+                    faceCountEnabled = !faceCountEnabled
+                    prefs.edit().putBoolean("face_count_enabled", faceCountEnabled).apply()
+                }
+                BarText(if (vehicleCountEnabled) "🚗 $totalVehicles" else "🚗", vehColor) {
+                    controlsDimmed = false
+                    vehicleCountEnabled = !vehicleCountEnabled
+                    prefs.edit().putBoolean("vehicle_count_enabled", vehicleCountEnabled).apply()
+                }
+                BarText(if (youtubeLive) "🔴 LIVE" else "LIVE", liveColor) {
+                    controlsDimmed = false
+                    youtubeLive = !youtubeLive
+                    prefs.edit().putBoolean("youtube_live", youtubeLive).apply()
                 }
             }
         }
 
-        // Bottom Controls Container (Mode Switcher + Shutter / Record Bar)
-        Column(
+        // SYSTEM BOTTOM = CAMERA CONTROLS (fully transparent, no background)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.systemGestures)
+                )
+                .alpha(if (controlsDimmed) 0.4f else 1f)
+                .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            // Mode Switcher (PHOTO / VIDEO)
-            Row(
-                modifier = Modifier
-                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.Center
-            ) {
-                Button(
-                    onClick = { if (!isRecording) cameraMode = CameraMode.PHOTO },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (cameraMode == CameraMode.PHOTO) Color.White else Color.Transparent
-                    ),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Text(
-                        text = "PHOTO",
-                        color = if (cameraMode == CameraMode.PHOTO) Color.Black else Color.White,
-                        style = MaterialTheme.typography.labelMedium
-                    )
+            // Left: Files / gallery
+            BarIcon(
+                icon = Icons.Default.FolderOpen,
+                contentDescription = "Gallery",
+                tint = Color.White,
+                modifier = Modifier.align(Alignment.CenterStart),
+                onClick = {
+                    controlsDimmed = false
+                    showGalleryViewer = true
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                Button(
-                    onClick = { if (!isRecording) cameraMode = CameraMode.VIDEO },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (cameraMode == CameraMode.VIDEO) Color.Red else Color.Transparent
-                    ),
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Text(
-                        text = "VIDEO",
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
+            )
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Bottom Action Bar (Gallery thumbnail, Shutter/Record button, Pause/Resume, Camera switch)
+            // Center: recording timer + pause/resume + shutter
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.align(Alignment.Center),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // In-App Gallery Thumbnail Viewer
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.DarkGray)
-                        .border(2.dp, Color.White, RoundedCornerShape(12.dp))
-                        .clickable {
-                            showGalleryViewer = true
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    val bitmap = remember(lastCapturedUri) {
-                        lastCapturedUri?.let { uri ->
-                            try {
-                                if (cameraMode == CameraMode.PHOTO) {
-                                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                                        BitmapFactory.decodeStream(stream)
-                                    }
-                                } else {
-                                    null
-                                }
-                            } catch (_: Exception) {
-                                null
-                            }
-                        }
-                    }
-
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "Last Captured Media",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.FolderOpen,
-                            contentDescription = "Open In-App Gallery",
-                            tint = Color.White
-                        )
-                    }
-                }
-
-                // Pause / Resume Button (Only visible during video recording)
                 if (isRecording) {
+                    val minutes = recordingTimeSeconds / 60
+                    val seconds = recordingTimeSeconds % 60
+                    val timeString = String.format(Locale.US, "%02d:%02d", minutes, seconds)
+                    BarText(if (isPaused) "⏸ $timeString" else "● $timeString", Color.White)
+                    Spacer(modifier = Modifier.width(2.dp))
                     IconButton(
                         onClick = {
+                            controlsDimmed = false
                             if (isPaused) {
                                 activeRecording?.resume()
                                 isPaused = false
@@ -872,10 +816,7 @@ fun CameraScreen() {
                                 activeRecording?.pause()
                                 isPaused = true
                             }
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .background(Color.DarkGray, CircleShape)
+                        }
                     ) {
                         Icon(
                             imageVector = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
@@ -885,16 +826,13 @@ fun CameraScreen() {
                     }
                 }
 
-                // Shutter / Record Button
+                val ringColor = if (cameraMode == CameraMode.VIDEO) Color.Red else Color.White
                 Box(
                     modifier = Modifier
                         .size(80.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.3f))
-                        .padding(4.dp)
-                        .clip(CircleShape)
-                        .background(if (isRecording) Color.Red else Color.White)
+                        .border(3.dp, ringColor, CircleShape)
                         .clickable {
+                            controlsDimmed = false
                             if (cameraMode == CameraMode.PHOTO) {
                                 takePhoto(context, baseDir, imageCapture) { uri ->
                                     lastCapturedUri = uri
@@ -934,35 +872,30 @@ fun CameraScreen() {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(if (isRecording) 36.dp else 64.dp)
-                            .clip(if (isRecording) RoundedCornerShape(8.dp) else CircleShape)
-                            .background(if (isRecording) Color.White else Color.Transparent)
-                            .border(2.dp, Color.Black.copy(alpha = 0.2f), if (isRecording) RoundedCornerShape(8.dp) else CircleShape)
-                    )
-                }
-
-                // Camera Switch Button (Front / Back)
-                IconButton(
-                    onClick = {
-                        if (!isRecording) {
-                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                                CameraSelector.LENS_FACING_FRONT
-                            } else {
-                                CameraSelector.LENS_FACING_BACK
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .size(56.dp)
-                        .background(Color.Black.copy(alpha = 0.4f), CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cameraswitch,
-                        contentDescription = "Switch Camera",
-                        tint = Color.White
+                            .size(if (isRecording) 34.dp else 62.dp)
+                            .clip(if (isRecording) RoundedCornerShape(7.dp) else CircleShape)
+                            .background(ringColor)
                     )
                 }
             }
+
+            // Right: Camera switch
+            BarIcon(
+                icon = Icons.Default.Cameraswitch,
+                contentDescription = "Switch Camera",
+                tint = Color.White,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                onClick = {
+                    controlsDimmed = false
+                    if (!isRecording) {
+                        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                            CameraSelector.LENS_FACING_FRONT
+                        } else {
+                            CameraSelector.LENS_FACING_BACK
+                        }
+                    }
+                }
+            )
         }
 
         // Quality Comparison Dialog
@@ -1118,6 +1051,55 @@ private fun ageGroup(age: Int?): String {
         age < 20 -> "Teen"
         age < 60 -> "Adult"
         else -> "Senior"
+    }
+}
+
+@Composable
+private fun BarIcon(
+    icon: ImageVector,
+    contentDescription: String?,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    IconButton(onClick = onClick, modifier = modifier.size(48.dp)) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = Color.Black.copy(alpha = 0.7f),
+                modifier = Modifier.size(28.dp).offset(x = 1.dp, y = 1.dp)
+            )
+            Icon(icon, contentDescription = contentDescription, tint = tint, modifier = Modifier.size(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun BarText(
+    text: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val style = TextStyle(
+        color = color,
+        fontSize = 15.sp,
+        fontWeight = FontWeight.SemiBold,
+        shadow = Shadow(color = Color.Black.copy(alpha = 0.85f), offset = Offset(0f, 1f), blurRadius = 3f)
+    )
+    if (onClick != null) {
+        Text(
+            text = text,
+            style = style,
+            modifier = modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 10.dp)
+        )
+    } else {
+        Text(text = text, style = style, modifier = modifier)
     }
 }
 
