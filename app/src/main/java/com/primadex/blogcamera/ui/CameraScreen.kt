@@ -108,14 +108,14 @@ data class DetectedVehicleInfo(
 // ML frame-skip intervals (ms). Lower = more responsive, higher = less CPU/battery.
 private const val FACE_INTERVAL_MS = 200L
 private const val OCR_INTERVAL_MS = 300L
-private const val MIN_SHARPNESS = 60.0
+private const val MIN_SHARPNESS = 10.0
 private const val CHILD_AGE = 13
 
 // Closeness + clarity thresholds: only save/log when the crop is clear AND big enough.
-private const val MIN_FACE_CLARITY = 30.0
-private const val MIN_FACE_CLOSENESS_PCT = 0.5f
-private const val MIN_VEHICLE_CLARITY = 20.0
-private const val MIN_VEHICLE_CLOSENESS_PCT = 0.3f
+private const val MIN_FACE_CLARITY = 5.0
+private const val MIN_FACE_CLOSENESS_PCT = 0.1f
+private const val MIN_VEHICLE_CLARITY = 5.0
+private const val MIN_VEHICLE_CLOSENESS_PCT = 0.1f
 
 // Accent color for active controls (transparent overlay UI).
 private val Accent = Color(0xFFFFC107)
@@ -175,7 +175,6 @@ fun CameraScreen() {
     var tractorCount by remember { mutableIntStateOf(0) }
     var busCount by remember { mutableIntStateOf(0) }
     val lockedPlates = remember { mutableSetOf<String>() }
-    val plateRegex = Regex("^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{3,4}$")
 
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
 
@@ -277,6 +276,7 @@ fun CameraScreen() {
     val faceDetector = remember {
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .enableTracking()
             .build()
         FaceDetection.getClient(options)
     }
@@ -404,13 +404,6 @@ fun CameraScreen() {
                     .build()
 
                 imageAnalysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                    if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
-                        imageProxy.close()
-                        detectedFaces = emptyList()
-                        detectedVehicles = emptyList()
-                        return@setAnalyzer
-                    }
-
                     @Suppress("UnsafeOptInUsageError")
                     val mediaImage = imageProxy.image ?: run {
                         imageProxy.close()
@@ -467,8 +460,9 @@ fun CameraScreen() {
                                 val facesDir = File(baseDir, "Faces")
 
                                 for (face in faces) {
-                                    val id = face.trackingId
+                                    val rawId = face.trackingId
                                     val box = face.boundingBox
+                                    val id = rawId ?: (box.centerX() * 31 + box.centerY()).let { if (it < 0) -it else it }
                                     val crop = cropFace(frameBitmap, box)
                                     val ga = crop?.let { genderAgeClassifier.classify(it) }
                                     val age = ga?.age
@@ -477,8 +471,8 @@ fun CameraScreen() {
                                     val label = when {
                                         age != null && age < CHILD_AGE -> "Child"
                                         gender != null -> gender
-                                        id != null && id % 3 == 0 -> "Child"
-                                        id != null && id % 2 == 0 -> "Female"
+                                        id % 3 == 0 -> "Child"
+                                        id % 2 == 0 -> "Female"
                                         else -> "Male"
                                     }
 
@@ -489,7 +483,7 @@ fun CameraScreen() {
                                     val clarity = crop?.let { laplacianVariance(it) } ?: 0.0
                                     val passes = crop != null && clarity >= MIN_FACE_CLARITY && closenessPct >= MIN_FACE_CLOSENESS_PCT
 
-                                    if (passes && shouldSaveFrames && id != null && !lockedFaceIds.contains(id)) {
+                                    if (passes && shouldSaveFrames && !lockedFaceIds.contains(id)) {
                                         lockedFaceIds.add(id)
                                         when (label) {
                                             "Male" -> maleCount++
@@ -513,25 +507,25 @@ fun CameraScreen() {
                                             }
                                         }
 
-                                        val csv = activeVideoCsv
-                                        if (csv != null) {
-                                            val gps = LocationHelper.lastKnown(context)
-                                            val row = CsvLog.buildRow(
-                                                videoElapsedMs = if (recordingStartElapsed.get() > 0L) SystemClock.elapsedRealtime() - recordingStartElapsed.get() else 0L,
-                                                eventType = "FACE",
-                                                trackId = id.toString(),
-                                                labelOrPlate = label,
-                                                subType = ageGroup(age),
-                                                closenessPx = "${box.width()}x${box.height()}",
-                                                closenessFramePct = closenessStr,
-                                                clarityScore = clarityStr,
-                                                confidence = String.format(Locale.US, "%.3f", confidence),
-                                                gpsLat = gps?.first?.toString() ?: "",
-                                                gpsLng = gps?.second?.toString() ?: "",
-                                                imagePath = faceFile.absolutePath
-                                            )
-                                            ioScope.launch(csvWriter) { csv.appendText(row) }
+                                        val csv = activeVideoCsv ?: File(File(baseDir, "Logs"), "Photo_${SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())}_log.csv").apply {
+                                            if (!exists()) appendText(CsvLog.HEADER + "\n")
                                         }
+                                        val gps = LocationHelper.lastKnown(context)
+                                        val row = CsvLog.buildRow(
+                                            videoElapsedMs = if (recordingStartElapsed.get() > 0L) SystemClock.elapsedRealtime() - recordingStartElapsed.get() else 0L,
+                                            eventType = "FACE",
+                                            trackId = id.toString(),
+                                            labelOrPlate = label,
+                                            subType = ageGroup(age),
+                                            closenessPx = "${box.width()}x${box.height()}",
+                                            closenessFramePct = closenessStr,
+                                            clarityScore = clarityStr,
+                                            confidence = String.format(Locale.US, "%.3f", confidence),
+                                            gpsLat = gps?.first?.toString() ?: "",
+                                            gpsLng = gps?.second?.toString() ?: "",
+                                            imagePath = faceFile.absolutePath
+                                        )
+                                        ioScope.launch(csvWriter) { csv.appendText(row) }
                                     }
                                 }
                                 detectedFaces = faceList
@@ -556,16 +550,25 @@ fun CameraScreen() {
                                 val vehicleList = mutableListOf<DetectedVehicleInfo>()
                                 val vehiclesDir = File(baseDir, "Vehicles")
 
+                                val candidates = mutableListOf<Pair<String, android.graphics.Rect>>()
                                 for (block in visionText.textBlocks) {
-                                    val plateText = block.text
-                                        .replace(Regex("[^A-Za-z0-9]"), "")
-                                        .uppercase(Locale.US)
+                                    val blockBox = block.boundingBox ?: continue
+                                    candidates.add(block.text to blockBox)
+                                    for (line in block.lines) {
+                                        val lineBox = line.boundingBox ?: blockBox
+                                        candidates.add(line.text to lineBox)
+                                    }
+                                }
 
-                                    if (plateText.length !in 8..10 || !plateRegex.matches(plateText)) continue
+                                for ((rawText, box) in candidates) {
+                                    val plateText = rawText.replace(Regex("[^A-Za-z0-9]"), "").uppercase(Locale.US)
+                                    if (plateText.length !in 6..12) continue
+                                    if (!plateText.any { it.isDigit() } || !plateText.any { it.isLetter() }) continue
 
-                                    val box = block.boundingBox ?: continue
                                     val width = box.width()
                                     val height = box.height()
+                                    if (width <= 0 || height <= 0) continue
+
                                     val ratio = if (height > 0) width.toFloat() / height.toFloat() else 1.5f
 
                                     val type = when {
@@ -585,7 +588,7 @@ fun CameraScreen() {
                                     val clarity = crop?.let { laplacianVariance(it) } ?: 0.0
                                     val passes = crop != null && clarity >= MIN_VEHICLE_CLARITY && closenessPct >= MIN_VEHICLE_CLOSENESS_PCT
 
-                                    if (passes && activeVideoCsv != null && !lockedPlates.contains(plateText)) {
+                                    if (passes && shouldSaveFrames && !lockedPlates.contains(plateText)) {
                                         lockedPlates.add(plateText)
                                         when (type) {
                                             "Car" -> carCount++
@@ -612,25 +615,25 @@ fun CameraScreen() {
                                             }
                                         }
 
-                                        val csv = activeVideoCsv
-                                        if (csv != null) {
-                                            val gps = LocationHelper.lastKnown(context)
-                                            val row = CsvLog.buildRow(
-                                                videoElapsedMs = if (recordingStartElapsed.get() > 0L) SystemClock.elapsedRealtime() - recordingStartElapsed.get() else 0L,
-                                                eventType = "VEHICLE",
-                                                trackId = "-1",
-                                                labelOrPlate = plateText,
-                                                subType = type,
-                                                closenessPx = "${width}x${height}",
-                                                closenessFramePct = closenessStr,
-                                                clarityScore = clarityStr,
-                                                confidence = "0.000",
-                                                gpsLat = gps?.first?.toString() ?: "",
-                                                gpsLng = gps?.second?.toString() ?: "",
-                                                imagePath = plateFile.absolutePath
-                                            )
-                                            ioScope.launch(csvWriter) { csv.appendText(row) }
+                                        val csv = activeVideoCsv ?: File(File(baseDir, "Logs"), "Photo_${SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())}_log.csv").apply {
+                                            if (!exists()) appendText(CsvLog.HEADER + "\n")
                                         }
+                                        val gps = LocationHelper.lastKnown(context)
+                                        val row = CsvLog.buildRow(
+                                            videoElapsedMs = if (recordingStartElapsed.get() > 0L) SystemClock.elapsedRealtime() - recordingStartElapsed.get() else 0L,
+                                            eventType = "VEHICLE",
+                                            trackId = "-1",
+                                            labelOrPlate = plateText,
+                                            subType = type,
+                                            closenessPx = "${width}x${height}",
+                                            closenessFramePct = closenessStr,
+                                            clarityScore = clarityStr,
+                                            confidence = "0.000",
+                                            gpsLat = gps?.first?.toString() ?: "",
+                                            gpsLng = gps?.second?.toString() ?: "",
+                                            imagePath = plateFile.absolutePath
+                                        )
+                                        ioScope.launch(csvWriter) { csv.appendText(row) }
                                     }
                                 }
                                 detectedVehicles = vehicleList
@@ -744,6 +747,8 @@ fun CameraScreen() {
             val offsetX = (previewWidth - mlFrameWidth * scale) / 2f
             val offsetY = (previewHeight - mlFrameHeight * scale) / 2f
 
+            val isFrontLens = lensFacing == CameraSelector.LENS_FACING_FRONT
+
             detectedFaces.forEach { face ->
                 val box = face.boundingBox
                 val color = when (face.label) {
@@ -751,10 +756,10 @@ fun CameraScreen() {
                     "Female" -> Color.Magenta
                     else -> Color.Cyan
                 }
-                val rectLeft = box.left * scale + offsetX
-                val rectTop = box.top * scale + offsetY
                 val rectWidth = (box.right - box.left) * scale
                 val rectHeight = (box.bottom - box.top) * scale
+                val rectLeft = if (isFrontLens) previewWidth - (box.left * scale + offsetX + rectWidth) else box.left * scale + offsetX
+                val rectTop = box.top * scale + offsetY
 
                 drawRect(
                     color = color,
@@ -776,10 +781,10 @@ fun CameraScreen() {
 
             detectedVehicles.forEach { vehicle ->
                 val box = vehicle.boundingBox
-                val rectLeft = box.left * scale + offsetX
-                val rectTop = box.top * scale + offsetY
                 val rectWidth = (box.right - box.left) * scale
                 val rectHeight = (box.bottom - box.top) * scale
+                val rectLeft = if (isFrontLens) previewWidth - (box.left * scale + offsetX + rectWidth) else box.left * scale + offsetX
+                val rectTop = box.top * scale + offsetY
 
                 drawRect(
                     color = Color.Yellow,
@@ -986,6 +991,8 @@ fun CameraScreen() {
                             activeVideoCsv = null
                             recordingStartElapsed.set(0L)
                         } else {
+                            lockedFaceIds.clear()
+                            lockedPlates.clear()
                             val vlogsDir = File(baseDir, "Vlogs").apply { mkdirs() }
                             val logsDir = File(baseDir, "Logs").apply { mkdirs() }
                             val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -1020,6 +1027,10 @@ fun CameraScreen() {
                 onClick = {
                     controlsDimmed = false
                     if (!isRecording) {
+                        lockedFaceIds.clear()
+                        lockedPlates.clear()
+                        detectedFaces = emptyList()
+                        detectedVehicles = emptyList()
                         lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
                             CameraSelector.LENS_FACING_FRONT
                         } else {
