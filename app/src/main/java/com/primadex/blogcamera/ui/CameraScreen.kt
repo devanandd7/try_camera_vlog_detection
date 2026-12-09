@@ -941,7 +941,7 @@ fun CameraScreen() {
                 }
             )
 
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // Row 2: Shutter Action Row
             Box(
@@ -1293,7 +1293,8 @@ private fun ModeSwitcher(
         Surface(
             shape = CircleShape,
             color = Color(0xFFFF1744).copy(alpha = 0.85f),
-            shadowElevation = 4.dp,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
             modifier = modifier.graphicsLayer { rotationZ = rotation }
         ) {
             Row(
@@ -1316,15 +1317,18 @@ private fun ModeSwitcher(
             }
         }
     } else {
+        // Dome / Half-edge rounded mode panel wrapped above shutter button
         Surface(
-            shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.55f),
-            shadowElevation = 4.dp,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+            color = Color.Black.copy(alpha = 0.65f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+            shadowElevation = 6.dp,
             modifier = modifier.graphicsLayer { rotationZ = rotation }
         ) {
             Row(
-                modifier = Modifier.padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 CameraMode.entries.forEach { mode ->
                     val selected = currentMode == mode
@@ -1334,27 +1338,27 @@ private fun ModeSwitcher(
                         label = "modeBg"
                     )
                     val animatedTextColor by animateColorAsState(
-                        if (selected) Color.Black else Color.White.copy(alpha = 0.8f),
+                        if (selected) Color(0xFF1C1B1F) else Color.White.copy(alpha = 0.85f),
                         tween(200),
                         label = "modeText"
                     )
 
                     Surface(
                         onClick = { onModeSelected(mode) },
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(18.dp),
                         color = animatedBg,
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 18.dp)
+                            modifier = Modifier.padding(horizontal = 20.dp)
                         ) {
                             Text(
                                 text = mode.name,
                                 color = animatedTextColor,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp
+                                letterSpacing = 0.6.sp
                             )
                         }
                     }
