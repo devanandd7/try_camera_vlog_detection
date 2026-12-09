@@ -8,11 +8,13 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
+import android.view.OrientationEventListener
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.camera.core.*
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
@@ -44,9 +46,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -176,6 +178,47 @@ fun CameraScreen() {
     val plateRegex = Regex("^[A-Z]{2}[0-9]{1,2}[A-Z]{1,3}[0-9]{3,4}$")
 
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+
+    // Smooth UI rotation handling for physical device rotation without activity destruction
+    var uiRotation by remember { mutableFloatStateOf(0f) }
+    var targetRotationDegrees by remember { mutableIntStateOf(android.view.Surface.ROTATION_0) }
+
+    val animatedUiRotation by animateFloatAsState(
+        targetValue = uiRotation,
+        animationSpec = tween(300),
+        label = "uiRotation"
+    )
+
+    DisposableEffect(context) {
+        val orientationEventListener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation == ORIENTATION_UNKNOWN) return
+
+                val (newUiRotation, newTargetRotation) = when (orientation) {
+                    in 45..134 -> -90f to android.view.Surface.ROTATION_270
+                    in 135..224 -> 180f to android.view.Surface.ROTATION_180
+                    in 225..314 -> 90f to android.view.Surface.ROTATION_90
+                    else -> 0f to android.view.Surface.ROTATION_0
+                }
+
+                if (uiRotation != newUiRotation) {
+                    uiRotation = newUiRotation
+                }
+                if (targetRotationDegrees != newTargetRotation) {
+                    targetRotationDegrees = newTargetRotation
+                    try {
+                        imageCapture?.targetRotation = newTargetRotation
+                    } catch (_: Exception) {}
+                }
+            }
+        }
+        if (orientationEventListener.canDetectOrientation()) {
+            orientationEventListener.enable()
+        }
+        onDispose {
+            orientationEventListener.disable()
+        }
+    }
 
     // Stable Recorder & VideoCapture remembered at top level so video recording is 100% robust and never null
     val recorder = remember {
@@ -792,6 +835,7 @@ fun CameraScreen() {
                 },
                 contentDescription = "Flash",
                 tint = if (flashMode != ImageCapture.FLASH_MODE_OFF) Accent else Color.White,
+                rotation = animatedUiRotation,
                 onClick = {
                     controlsDimmed = false
                     flashMode = when (flashMode) {
@@ -819,6 +863,7 @@ fun CameraScreen() {
                     text = if (faceCountEnabled) "👤 $totalFaces" else "👤",
                     textColor = if (faceCountEnabled) Accent else Color.White.copy(alpha = 0.7f),
                     borderColor = if (faceCountEnabled) Accent.copy(alpha = 0.6f) else null,
+                    rotation = animatedUiRotation,
                     onClick = {
                         controlsDimmed = false
                         faceCountEnabled = !faceCountEnabled
@@ -830,6 +875,7 @@ fun CameraScreen() {
                     text = if (vehicleCountEnabled) "🚗 $totalVehicles" else "🚗",
                     textColor = if (vehicleCountEnabled) Accent else Color.White.copy(alpha = 0.7f),
                     borderColor = if (vehicleCountEnabled) Accent.copy(alpha = 0.6f) else null,
+                    rotation = animatedUiRotation,
                     onClick = {
                         controlsDimmed = false
                         vehicleCountEnabled = !vehicleCountEnabled
@@ -841,6 +887,7 @@ fun CameraScreen() {
                     text = if (youtubeLive) "🔴 LIVE" else "LIVE",
                     textColor = if (youtubeLive) Color(0xFFFF1744) else Color.White.copy(alpha = 0.7f),
                     borderColor = if (youtubeLive) Color(0xFFFF1744).copy(alpha = 0.6f) else null,
+                    rotation = animatedUiRotation,
                     onClick = {
                         controlsDimmed = false
                         youtubeLive = !youtubeLive
@@ -866,6 +913,7 @@ fun CameraScreen() {
             ModeSwitcher(
                 currentMode = cameraMode,
                 isRecording = isRecording,
+                rotation = animatedUiRotation,
                 onModeSelected = { mode ->
                     controlsDimmed = false
                     cameraMode = mode
@@ -887,6 +935,7 @@ fun CameraScreen() {
                         icon = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
                         contentDescription = "Pause/Resume",
                         tint = if (isPaused) Accent else Color.White,
+                        rotation = animatedUiRotation,
                         onClick = {
                             controlsDimmed = false
                             if (isPaused) {
@@ -904,6 +953,7 @@ fun CameraScreen() {
                         icon = Icons.Default.FolderOpen,
                         contentDescription = "Gallery",
                         tint = Color.White,
+                        rotation = animatedUiRotation,
                         onClick = {
                             controlsDimmed = false
                             showGalleryViewer = true
@@ -979,6 +1029,7 @@ fun CameraScreen() {
                         textColor = if (isPaused) Accent else Color(0xFFFF1744),
                         backgroundColor = Color.Black.copy(alpha = 0.65f),
                         borderColor = if (isPaused) Accent.copy(alpha = 0.6f) else Color(0xFFFF1744).copy(alpha = 0.6f),
+                        rotation = animatedUiRotation,
                         modifier = Modifier.align(Alignment.CenterEnd)
                     )
                 } else {
@@ -986,6 +1037,7 @@ fun CameraScreen() {
                         icon = Icons.Default.Cameraswitch,
                         contentDescription = "Switch Camera",
                         tint = Color.White,
+                        rotation = animatedUiRotation,
                         onClick = {
                             controlsDimmed = false
                             if (!isRecording) {
@@ -1164,12 +1216,15 @@ private fun GlassIconButton(
     contentDescription: String?,
     tint: Color = Color.White,
     backgroundColor: Color = Color.Black.copy(alpha = 0.45f),
+    rotation: Float = 0f,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.size(48.dp),
+        modifier = modifier
+            .size(48.dp)
+            .graphicsLayer { rotationZ = rotation },
         shape = CircleShape,
         color = backgroundColor,
         shadowElevation = 2.dp
@@ -1191,13 +1246,16 @@ private fun GlassChip(
     textColor: Color = Color.White,
     backgroundColor: Color = Color.Black.copy(alpha = 0.45f),
     borderColor: Color? = null,
+    rotation: Float = 0f,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick ?: {},
         enabled = onClick != null,
-        modifier = modifier.height(38.dp),
+        modifier = modifier
+            .height(38.dp)
+            .graphicsLayer { rotationZ = rotation },
         shape = CircleShape,
         color = backgroundColor,
         border = borderColor?.let { BorderStroke(1.dp, it) }
@@ -1220,6 +1278,7 @@ private fun GlassChip(
 private fun ModeSwitcher(
     currentMode: CameraMode,
     isRecording: Boolean,
+    rotation: Float = 0f,
     onModeSelected: (CameraMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1228,7 +1287,7 @@ private fun ModeSwitcher(
             shape = CircleShape,
             color = Color(0xFFFF1744).copy(alpha = 0.85f),
             shadowElevation = 4.dp,
-            modifier = modifier
+            modifier = modifier.graphicsLayer { rotationZ = rotation }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1254,7 +1313,7 @@ private fun ModeSwitcher(
             shape = CircleShape,
             color = Color.Black.copy(alpha = 0.55f),
             shadowElevation = 4.dp,
-            modifier = modifier
+            modifier = modifier.graphicsLayer { rotationZ = rotation }
         ) {
             Row(
                 modifier = Modifier.padding(4.dp),
