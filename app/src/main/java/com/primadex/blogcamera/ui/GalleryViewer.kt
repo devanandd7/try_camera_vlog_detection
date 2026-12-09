@@ -697,7 +697,7 @@ private fun listFaceImages(facesDir: File): List<File> {
             if (w <= 0 || h <= 0) false
             else {
                 val ratio = w.toFloat() / h.toFloat()
-                w >= 30 && h >= 30 && ratio in 0.4f..1.5f
+                w >= 65 && h >= 65 && ratio in 0.5f..1.3f
             }
         }
         ?.sortedByDescending { it.lastModified() }

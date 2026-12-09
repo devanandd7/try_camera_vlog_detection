@@ -68,6 +68,7 @@ import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.face.FaceLandmark
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.primadex.blogcamera.camera.CsvLog
@@ -113,9 +114,9 @@ private const val CHILD_AGE = 13
 
 // Closeness + clarity thresholds: only save/log when the crop is clear AND big enough.
 private const val MIN_FACE_CLARITY = 5.0
-private const val MIN_FACE_CLOSENESS_PCT = 0.1f
+private const val MIN_FACE_CLOSENESS_PCT = 0.8f
 private const val MIN_VEHICLE_CLARITY = 5.0
-private const val MIN_VEHICLE_CLOSENESS_PCT = 0.1f
+private const val MIN_VEHICLE_CLOSENESS_PCT = 0.2f
 
 // Accent color for active controls (transparent overlay UI).
 private val Accent = Color(0xFFFFC107)
@@ -276,8 +277,9 @@ fun CameraScreen() {
     val faceDetector = remember {
         val options = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
-            .setMinFaceSize(0.12f)
+            .setMinFaceSize(0.15f)
             .enableTracking()
             .build()
         FaceDetection.getClient(options)
@@ -468,16 +470,29 @@ fun CameraScreen() {
                                     val boxHeight = box.height()
                                     val aspectRatio = if (boxHeight > 0) boxWidth.toFloat() / boxHeight.toFloat() else 0f
 
-                                    // Filter out non-human random object false positives:
-                                    // Human face width:height aspect ratio is strictly ~0.45 to ~1.35.
-                                    val isValidFaceShape = boxWidth >= 40 && boxHeight >= 40 && aspectRatio in 0.45f..1.35f
+                                    // Strict geometry filter: face width & height must be >= 65px close shot with 0.50..1.30 aspect ratio.
+                                    val isValidFaceShape = boxWidth >= 65 && boxHeight >= 65 && aspectRatio in 0.50f..1.30f
+                                    if (!isValidFaceShape) continue
+
+                                    // Strict landmark & classification filter:
+                                    // A genuine human face must have facial landmarks (eyes, nose, mouth) or classification probabilities.
+                                    val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)
+                                    val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)
+                                    val nose = face.getLandmark(FaceLandmark.NOSE_BASE)
+                                    val mouthLeft = face.getLandmark(FaceLandmark.MOUTH_LEFT)
+                                    val mouthRight = face.getLandmark(FaceLandmark.MOUTH_RIGHT)
+
+                                    val hasEyeLandmarks = leftEye != null && rightEye != null
+                                    val hasNoseAndMouth = nose != null && (mouthLeft != null || mouthRight != null)
+                                    val landmarkCount = face.allLandmarks.size
+
                                     val leftEyeProb = face.leftEyeOpenProbability ?: -1f
                                     val rightEyeProb = face.rightEyeOpenProbability ?: -1f
                                     val smileProb = face.smilingProbability ?: -1f
-                                    val hasFaceFeatures = leftEyeProb >= 0f || rightEyeProb >= 0f || smileProb >= 0f
+                                    val hasProbabilities = leftEyeProb >= 0f || rightEyeProb >= 0f || smileProb >= 0f
 
-                                    if (!isValidFaceShape) continue
-                                    if (rawId == null && !hasFaceFeatures) continue
+                                    val isRealHumanFace = hasEyeLandmarks || hasNoseAndMouth || landmarkCount >= 3 || hasProbabilities
+                                    if (!isRealHumanFace) continue
 
                                     val id = rawId ?: (box.centerX() * 31 + box.centerY()).let { if (it < 0) -it else it }
                                     val crop = cropFace(frameBitmap, box)
@@ -488,15 +503,13 @@ fun CameraScreen() {
                                     val label = when {
                                         age != null && age < CHILD_AGE -> "Child"
                                         gender != null -> gender
-                                        id % 3 == 0 -> "Child"
-                                        id % 2 == 0 -> "Female"
-                                        else -> "Male"
+                                        else -> "Human Face"
                                     }
 
                                     faceList.add(DetectedFaceInfo(box, id, label, gender, age))
 
                                     val frameArea = mlWidth * mlHeight
-                                    val closenessPct = (box.width() * box.height()).toFloat() / frameArea * 100f
+                                    val closenessPct = (boxWidth * boxHeight).toFloat() / frameArea * 100f
                                     val clarity = crop?.let { laplacianVariance(it) } ?: 0.0
                                     val passes = crop != null && clarity >= MIN_FACE_CLARITY && closenessPct >= MIN_FACE_CLOSENESS_PCT
 
@@ -506,6 +519,7 @@ fun CameraScreen() {
                                             "Male" -> maleCount++
                                             "Female" -> femaleCount++
                                             "Child" -> childCount++
+                                            else -> maleCount++
                                         }
 
                                         val timeStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
