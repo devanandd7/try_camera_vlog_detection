@@ -918,8 +918,8 @@ fun CameraScreen() {
             }
         }
 
-        // SYSTEM BOTTOM = CAMERA CONTROLS (Mode Switcher + Shutter Row)
-        Column(
+        // SYSTEM BOTTOM = CAMERA CONTROLS (Semi-Annular Arc Ring + Shutter + Actions)
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.BottomCenter)
@@ -927,138 +927,108 @@ fun CameraScreen() {
                     WindowInsets.navigationBars.union(WindowInsets.displayCutout).union(WindowInsets.systemGestures)
                 )
                 .alpha(if (controlsDimmed) 0.4f else 1f)
-                .padding(bottom = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(start = 24.dp, end = 24.dp, bottom = 16.dp)
         ) {
-            // Row 1: Mode Switcher (PHOTO / VIDEO segmented control above shutter button)
-            ModeSwitcher(
-                currentMode = cameraMode,
-                isRecording = isRecording,
-                rotation = animatedUiRotation,
-                onModeSelected = { mode ->
-                    controlsDimmed = false
-                    cameraMode = mode
-                }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Row 2: Shutter Action Row
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(88.dp)
-                    .padding(horizontal = 24.dp)
-            ) {
-                // Left Slot: Gallery Icon (when not recording) or Pause/Resume Button (when recording)
-                if (isRecording) {
-                    GlassIconButton(
-                        icon = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
-                        contentDescription = "Pause/Resume",
-                        tint = if (isPaused) Accent else Color.White,
-                        rotation = animatedUiRotation,
-                        onClick = {
-                            controlsDimmed = false
-                            if (isPaused) {
-                                activeRecording?.resume()
-                                isPaused = false
-                            } else {
-                                activeRecording?.pause()
-                                isPaused = true
-                            }
-                        },
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    )
-                } else {
-                    GlassIconButton(
-                        icon = Icons.Default.FolderOpen,
-                        contentDescription = "Gallery",
-                        tint = Color.White,
-                        rotation = animatedUiRotation,
-                        onClick = {
-                            controlsDimmed = false
-                            showGalleryViewer = true
-                        },
-                        modifier = Modifier.align(Alignment.CenterStart)
-                    )
-                }
-
-                // Center Slot: Main Shutter Button (Strictly centered at screen center)
-                val ringColor = if (cameraMode == CameraMode.VIDEO) Color(0xFFFF1744) else Color.White
-                val innerSize by animateDpAsState(if (isRecording) 34.dp else 62.dp, tween(200), label = "innerSize")
-                val innerCorner by animateDpAsState(if (isRecording) 8.dp else 31.dp, tween(200), label = "innerCorner")
-
-                Box(
-                    modifier = Modifier
-                        .size(80.dp)
-                        .align(Alignment.Center)
-                        .border(3.5.dp, ringColor, CircleShape)
-                        .clickable {
-                            controlsDimmed = false
-                            if (cameraMode == CameraMode.PHOTO) {
-                                takePhoto(context, baseDir, imageCapture) { uri ->
-                                    lastCapturedUri = uri
-                                }
-                            } else {
-                                if (isRecording) {
-                                    activeRecording?.stop()
-                                    activeRecording = null
-                                    isRecording = false
-                                    isPaused = false
-                                    activeVideoCsv = null
-                                    recordingStartElapsed.set(0L)
-                                } else {
-                                    val vlogsDir = File(baseDir, "Vlogs").apply { mkdirs() }
-                                    val logsDir = File(baseDir, "Logs").apply { mkdirs() }
-                                    val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-                                    val videoFile = File(vlogsDir, "Vlog_$ts.mp4")
-                                    val csvFile = File(logsDir, "Vlog_${ts}_log.csv").apply {
-                                        if (!exists()) appendText(CsvLog.HEADER + "\n")
-                                    }
-                                    recordingStartElapsed.set(SystemClock.elapsedRealtime())
-                                    activeVideoCsv = csvFile
-                                    startVideoRecording(context, videoCapture, videoFile) { uri ->
-                                        lastCapturedUri = uri
-                                        isRecording = false
-                                        isPaused = false
-                                        activeVideoCsv = null
-                                        recordingStartElapsed.set(0L)
-                                    }?.let { recording ->
-                                        activeRecording = recording
-                                        isRecording = true
-                                    }
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(innerSize)
-                            .clip(RoundedCornerShape(innerCorner))
-                            .background(ringColor)
-                    )
-                }
-
-                // Right Slot: Switch Camera Button
+            // Left Action Slot: Gallery Icon (when not recording) or Pause/Resume Button (when recording)
+            if (isRecording) {
                 GlassIconButton(
-                    icon = Icons.Default.Cameraswitch,
-                    contentDescription = "Switch Camera",
+                    icon = if (isPaused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    contentDescription = "Pause/Resume",
+                    tint = if (isPaused) Accent else Color.White,
+                    rotation = animatedUiRotation,
+                    onClick = {
+                        controlsDimmed = false
+                        if (isPaused) {
+                            activeRecording?.resume()
+                            isPaused = false
+                        } else {
+                            activeRecording?.pause()
+                            isPaused = true
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+            } else {
+                GlassIconButton(
+                    icon = Icons.Default.FolderOpen,
+                    contentDescription = "Gallery",
                     tint = Color.White,
                     rotation = animatedUiRotation,
                     onClick = {
                         controlsDimmed = false
-                        if (!isRecording) {
-                            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
-                                CameraSelector.LENS_FACING_FRONT
-                            } else {
-                                CameraSelector.LENS_FACING_BACK
-                            }
-                        }
+                        showGalleryViewer = true
                     },
-                    modifier = Modifier.align(Alignment.CenterEnd)
+                    modifier = Modifier.align(Alignment.CenterStart)
                 )
             }
+
+            // Center Slot: Combined Arc Mode Ring + Main Shutter Control
+            ArcShutterControl(
+                cameraMode = cameraMode,
+                isRecording = isRecording,
+                animatedUiRotation = animatedUiRotation,
+                onModeSelected = { mode ->
+                    controlsDimmed = false
+                    cameraMode = mode
+                },
+                onShutterClick = {
+                    controlsDimmed = false
+                    if (cameraMode == CameraMode.PHOTO) {
+                        takePhoto(context, baseDir, imageCapture) { uri ->
+                            lastCapturedUri = uri
+                        }
+                    } else {
+                        if (isRecording) {
+                            activeRecording?.stop()
+                            activeRecording = null
+                            isRecording = false
+                            isPaused = false
+                            activeVideoCsv = null
+                            recordingStartElapsed.set(0L)
+                        } else {
+                            val vlogsDir = File(baseDir, "Vlogs").apply { mkdirs() }
+                            val logsDir = File(baseDir, "Logs").apply { mkdirs() }
+                            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                            val videoFile = File(vlogsDir, "Vlog_$ts.mp4")
+                            val csvFile = File(logsDir, "Vlog_${ts}_log.csv").apply {
+                                if (!exists()) appendText(CsvLog.HEADER + "\n")
+                            }
+                            recordingStartElapsed.set(SystemClock.elapsedRealtime())
+                            activeVideoCsv = csvFile
+                            startVideoRecording(context, videoCapture, videoFile) { uri ->
+                                lastCapturedUri = uri
+                                isRecording = false
+                                isPaused = false
+                                activeVideoCsv = null
+                                recordingStartElapsed.set(0L)
+                            }?.let { recording ->
+                                activeRecording = recording
+                                isRecording = true
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.Center)
+            )
+
+            // Right Action Slot: Switch Camera Button
+            GlassIconButton(
+                icon = Icons.Default.Cameraswitch,
+                contentDescription = "Switch Camera",
+                tint = Color.White,
+                rotation = animatedUiRotation,
+                onClick = {
+                    controlsDimmed = false
+                    if (!isRecording) {
+                        lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                            CameraSelector.LENS_FACING_FRONT
+                        } else {
+                            CameraSelector.LENS_FACING_BACK
+                        }
+                    }
+                },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
         }
 
         // Quality Comparison Dialog
@@ -1282,88 +1252,200 @@ private fun GlassChip(
 }
 
 @Composable
-private fun ModeSwitcher(
-    currentMode: CameraMode,
+private fun ArcShutterControl(
+    cameraMode: CameraMode,
     isRecording: Boolean,
-    rotation: Float = 0f,
+    animatedUiRotation: Float,
     onModeSelected: (CameraMode) -> Unit,
+    onShutterClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (isRecording) {
-        Surface(
-            shape = CircleShape,
-            color = Color(0xFFFF1744).copy(alpha = 0.85f),
-            shadowElevation = 6.dp,
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
-            modifier = modifier.graphicsLayer { rotationZ = rotation }
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(Color.White, CircleShape)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "RECORDING",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-            }
-        }
-    } else {
-        // Dome / Half-edge rounded mode panel wrapped above shutter button
-        Surface(
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
-            color = Color.Black.copy(alpha = 0.65f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-            shadowElevation = 6.dp,
-            modifier = modifier.graphicsLayer { rotationZ = rotation }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                CameraMode.entries.forEach { mode ->
-                    val selected = currentMode == mode
-                    val animatedBg by animateColorAsState(
-                        if (selected) Accent else Color.Transparent,
-                        tween(200),
-                        label = "modeBg"
-                    )
-                    val animatedTextColor by animateColorAsState(
-                        if (selected) Color(0xFF1C1B1F) else Color.White.copy(alpha = 0.85f),
-                        tween(200),
-                        label = "modeText"
-                    )
+    val density = LocalDensity.current
+    val accentColor = Accent
+    val liveRed = Color(0xFFFF1744)
 
-                    Surface(
-                        onClick = { onModeSelected(mode) },
-                        shape = RoundedCornerShape(18.dp),
-                        color = animatedBg,
-                        modifier = Modifier.height(34.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 20.dp)
-                        ) {
-                            Text(
-                                text = mode.name,
-                                color = animatedTextColor,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.6.sp
-                            )
+    val photoSelected = cameraMode == CameraMode.PHOTO
+    val videoSelected = cameraMode == CameraMode.VIDEO
+
+    val photoBg by animateColorAsState(
+        if (photoSelected) accentColor else Color.Black.copy(alpha = 0.65f),
+        tween(200),
+        label = "photoBg"
+    )
+    val videoBg by animateColorAsState(
+        if (videoSelected) accentColor else Color.Black.copy(alpha = 0.65f),
+        tween(200),
+        label = "videoBg"
+    )
+
+    val photoTextColor = if (photoSelected) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    val videoTextColor = if (videoSelected) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+
+    val photoTextPaint = remember {
+        android.graphics.Paint().apply {
+            textSize = density.run { 13.sp.toPx() }
+            isAntiAlias = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+    }
+    val videoTextPaint = remember {
+        android.graphics.Paint().apply {
+            textSize = density.run { 13.sp.toPx() }
+            isAntiAlias = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+    }
+
+    Box(
+        modifier = modifier.size(150.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        // Semi-annular mode ring (when not recording)
+        if (!isRecording) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { rotationZ = animatedUiRotation }
+                    .pointerInput(Unit) {
+                        detectTapGestures { offset ->
+                            val cX = size.width / 2f
+                            val cY = size.height / 2f
+                            val dx = offset.x - cX
+                            val dy = offset.y - cY
+                            val dist = kotlin.math.sqrt(dx * dx + dy * dy)
+
+                            val rInnerPx = density.run { 41.dp.toPx() }
+                            val rOuterPx = density.run { 71.dp.toPx() }
+
+                            // Check if tap is inside the top mode arc band
+                            if (dist in rInnerPx..rOuterPx && dy <= 10f) {
+                                if (dx < 0) {
+                                    onModeSelected(CameraMode.PHOTO)
+                                } else {
+                                    onModeSelected(CameraMode.VIDEO)
+                                }
+                            }
                         }
                     }
-                }
+            ) {
+                val cX = size.width / 2f
+                val cY = size.height / 2f
+
+                val rInnerPx = density.run { 42.dp.toPx() }
+                val rOuterPx = density.run { 70.dp.toPx() }
+                val strokeWidthPx = rOuterPx - rInnerPx
+                val rCenterPx = (rInnerPx + rOuterPx) / 2f
+
+                // 1. Draw PHOTO Arc (Left half: 180° to 270°)
+                drawArc(
+                    color = photoBg,
+                    startAngle = 180f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(cX - rCenterPx, cY - rCenterPx),
+                    size = Size(rCenterPx * 2, rCenterPx * 2),
+                    style = Stroke(width = strokeWidthPx)
+                )
+
+                // 2. Draw VIDEO Arc (Right half: 270° to 360°)
+                drawArc(
+                    color = videoBg,
+                    startAngle = 270f,
+                    sweepAngle = 90f,
+                    useCenter = false,
+                    topLeft = Offset(cX - rCenterPx, cY - rCenterPx),
+                    size = Size(rCenterPx * 2, rCenterPx * 2),
+                    style = Stroke(width = strokeWidthPx)
+                )
+
+                // 3. Outer & Inner border rings
+                drawArc(
+                    color = Color.Black.copy(alpha = 0.85f),
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(cX - rOuterPx, cY - rOuterPx),
+                    size = Size(rOuterPx * 2, rOuterPx * 2),
+                    style = Stroke(width = 3.5f)
+                )
+                drawArc(
+                    color = Color.Black.copy(alpha = 0.85f),
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = false,
+                    topLeft = Offset(cX - rInnerPx, cY - rInnerPx),
+                    size = Size(rInnerPx * 2, rInnerPx * 2),
+                    style = Stroke(width = 3.5f)
+                )
+
+                // Top divider line at 12 o'clock
+                drawLine(
+                    color = Color.Black,
+                    start = Offset(cX, cY - rInnerPx),
+                    end = Offset(cX, cY - rOuterPx),
+                    strokeWidth = 3.5f
+                )
+
+                // Left & Right end cap lines
+                drawLine(
+                    color = Color.Black,
+                    start = Offset(cX - rInnerPx, cY),
+                    end = Offset(cX - rOuterPx, cY),
+                    strokeWidth = 3.5f
+                )
+                drawLine(
+                    color = Color.Black,
+                    start = Offset(cX + rInnerPx, cY),
+                    end = Offset(cX + rOuterPx, cY),
+                    strokeWidth = 3.5f
+                )
+
+                // 4. Curved Text "PHOTO" and "VIDEO"
+                val photoAngleRad = Math.toRadians(225.0)
+                val photoTX = (cX + rCenterPx * kotlin.math.cos(photoAngleRad)).toFloat()
+                val photoTY = (cY + rCenterPx * kotlin.math.sin(photoAngleRad)).toFloat()
+
+                photoTextPaint.color = photoTextColor
+                drawContext.canvas.nativeCanvas.save()
+                drawContext.canvas.nativeCanvas.translate(photoTX, photoTY)
+                drawContext.canvas.nativeCanvas.rotate(-45f)
+                drawContext.canvas.nativeCanvas.drawText("PHOTO", 0f, 10f, photoTextPaint)
+                drawContext.canvas.nativeCanvas.restore()
+
+                val videoAngleRad = Math.toRadians(315.0)
+                val videoTX = (cX + rCenterPx * kotlin.math.cos(videoAngleRad)).toFloat()
+                val videoTY = (cY + rCenterPx * kotlin.math.sin(videoAngleRad)).toFloat()
+
+                videoTextPaint.color = videoTextColor
+                drawContext.canvas.nativeCanvas.save()
+                drawContext.canvas.nativeCanvas.translate(videoTX, videoTY)
+                drawContext.canvas.nativeCanvas.rotate(45f)
+                drawContext.canvas.nativeCanvas.drawText("VIDEO", 0f, 10f, videoTextPaint)
+                drawContext.canvas.nativeCanvas.restore()
             }
+        }
+
+        // Center Shutter Button (80.dp circle)
+        val ringColor = if (cameraMode == CameraMode.VIDEO) liveRed else Color.White
+        val innerSize by animateDpAsState(if (isRecording) 34.dp else 62.dp, tween(200), label = "innerSize")
+        val innerCorner by animateDpAsState(if (isRecording) 8.dp else 31.dp, tween(200), label = "innerCorner")
+
+        Box(
+            modifier = Modifier
+                .size(80.dp)
+                .align(Alignment.Center)
+                .border(3.5.dp, ringColor, CircleShape)
+                .clickable(onClick = onShutterClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(innerSize)
+                    .clip(RoundedCornerShape(innerCorner))
+                    .background(ringColor)
+            )
         }
     }
 }
