@@ -55,6 +55,7 @@ dependencies {
     implementation(libs.mlkit.face.detection)
     implementation(libs.mlkit.text.recognition)
     implementation(libs.tensorflow.lite)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
