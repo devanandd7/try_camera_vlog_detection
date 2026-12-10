@@ -10,6 +10,10 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import android.view.OrientationEventListener
+import android.view.ViewGroup
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -62,6 +66,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -157,6 +164,7 @@ fun CameraScreen() {
     var uploadedUri by remember { mutableStateOf<Uri?>(null) }
     var showComparisonDialog by remember { mutableStateOf(false) }
     var showGalleryViewer by remember { mutableStateOf(false) }
+    var showYoutubePopup by remember { mutableStateOf(false) }
 
     // Optional: dim controls after 3s of inactivity while recording.
     var controlsDimmed by remember { mutableStateOf(false) }
@@ -326,6 +334,10 @@ fun CameraScreen() {
         BackHandler { showGalleryViewer = false }
         GalleryViewer(onDismiss = { showGalleryViewer = false })
         return
+    }
+
+    if (showYoutubePopup) {
+        YoutubeWebviewPopup(onDismiss = { showYoutubePopup = false })
     }
 
     Box(
@@ -913,14 +925,13 @@ fun CameraScreen() {
                     )
 
                     GlassChip(
-                        text = if (youtubeLive) "🔴 LIVE" else "LIVE",
-                        textColor = if (youtubeLive) Color(0xFFFF1744) else Color.White.copy(alpha = 0.7f),
-                        borderColor = if (youtubeLive) Color(0xFFFF1744).copy(alpha = 0.6f) else null,
+                        text = "▶ YouTube",
+                        textColor = Color(0xFFFF1744),
+                        borderColor = Color(0xFFFF1744).copy(alpha = 0.7f),
                         rotation = animatedUiRotation,
                         onClick = {
                             controlsDimmed = false
-                            youtubeLive = !youtubeLive
-                            prefs.edit().putBoolean("youtube_live", youtubeLive).apply()
+                            showYoutubePopup = true
                         }
                     )
                 }
@@ -1570,5 +1581,101 @@ fun openGoogleMaps(context: Context, lat: Double, lng: Double) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         } catch (_: Exception) {}
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun YoutubeWebviewPopup(onDismiss: () -> Unit) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    BackHandler {
+        val wv = webViewRef
+        if (wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else {
+            onDismiss()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = false
+        )
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .fillMaxHeight(0.84f)
+                .clip(RoundedCornerShape(16.dp)),
+            color = Color(0xFF181818),
+            tonalElevation = 8.dp
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header Bar
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                tint = Color(0xFFFF0000),
+                                modifier = Modifier.size(24.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "YouTube",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { webViewRef?.reload() }) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color.White)
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color(0xFF212121)
+                    )
+                )
+
+                // WebView pre-loading m.youtube.com
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: WebResourceRequest?
+                                ): Boolean {
+                                    return false
+                                }
+                            }
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = true
+                                loadWithOverviewMode = true
+                                useWideViewPort = true
+                                mediaPlaybackRequiresUserGesture = false
+                            }
+                            loadUrl("https://m.youtube.com")
+                            webViewRef = this
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
     }
 }
