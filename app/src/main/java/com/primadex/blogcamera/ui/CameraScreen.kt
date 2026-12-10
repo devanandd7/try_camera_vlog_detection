@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.OrientationEventListener
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
@@ -321,6 +322,7 @@ fun CameraScreen() {
     }
 
     if (showGalleryViewer) {
+        BackHandler { showGalleryViewer = false }
         GalleryViewer(onDismiss = { showGalleryViewer = false })
         return
     }

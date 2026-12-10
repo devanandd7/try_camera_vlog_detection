@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -74,7 +77,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -180,21 +185,31 @@ fun GalleryViewer(onDismiss: () -> Unit) {
         )
     }
 
+    if (viewingImage != null) {
+        BackHandler { viewingImage = null }
+        FullImageScreen(file = viewingImage!!, onClose = { viewingImage = null })
+        return
+    }
     if (playingVideo != null) {
+        BackHandler { playingVideo = null }
         VideoPlayerScreen(file = playingVideo!!, onClose = { playingVideo = null })
         return
     }
     if (facePagerStart != null) {
+        BackHandler { facePagerStart = null }
         FacePagerScreen(files = faceFiles, start = facePagerStart!!, onClose = { facePagerStart = null })
         return
     }
     if (viewingCsv != null) {
+        BackHandler { viewingCsv = null }
         CsvDetailScreen(csvFile = viewingCsv!!, onClose = { viewingCsv = null }, onImageTap = { viewingImage = it })
         return
     }
-    if (viewingImage != null) {
-        FullImageScreen(file = viewingImage!!, onClose = { viewingImage = null })
-        return
+
+    if (isMultiSelect) {
+        BackHandler { isMultiSelect = false; selectedFiles = emptySet() }
+    } else {
+        BackHandler { onDismiss() }
     }
 
     Surface(
@@ -613,35 +628,125 @@ private fun CsvDetailScreen(csvFile: File, onClose: () -> Unit, onImageTap: (Fil
 
 @Composable
 private fun CsvRowCard(row: CsvRow, onImageTap: (File) -> Unit) {
-    Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)) {
-        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                if (row.eventType == "VEHICLE") {
-                    Text("Plate: ${row.labelOrPlate}", style = MaterialTheme.typography.titleSmall)
-                    Text("Type: ${row.subType}", style = MaterialTheme.typography.bodySmall)
-                    Text("Time: ${row.timestamp} (${row.videoElapsed})", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                    Text("Closeness: ${row.closenessPx} (${row.closenessFramePct}%)", style = MaterialTheme.typography.bodySmall)
-                    Text("Clarity: ${row.clarityScore}   Conf: ${row.confidence}", style = MaterialTheme.typography.bodySmall)
-                } else {
-                    Text("Label: ${row.labelOrPlate}", style = MaterialTheme.typography.titleSmall)
-                    Text("Age group: ${row.subType}", style = MaterialTheme.typography.bodySmall)
-                    Text("Time: ${row.timestamp} (${row.videoElapsed})", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-                    Text("Closeness: ${row.closenessPx} (${row.closenessFramePct}%)", style = MaterialTheme.typography.bodySmall)
-                    Text("Clarity: ${row.clarityScore}   Conf: ${row.confidence}", style = MaterialTheme.typography.bodySmall)
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = Color(0xFF1E1E1E)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isVeh = row.eventType == "VEHICLE"
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isVeh) Color(0xFFFFC107).copy(alpha = 0.2f) else Color(0xFF00E5FF).copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, if (isVeh) Color(0xFFFFC107) else Color(0xFF00E5FF))
+                    ) {
+                        Text(
+                            text = if (isVeh) "🚗 VEHICLE" else "👤 FACE",
+                            color = if (isVeh) Color(0xFFFFC107) else Color(0xFF00E5FF),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    if (row.subType.isNotEmpty()) {
+                        Text(
+                            text = row.subType,
+                            color = Color.White.copy(alpha = 0.7f),
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = if (row.eventType == "VEHICLE") "Plate: ${row.labelOrPlate}" else "Label: ${row.labelOrPlate}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+
+                Spacer(modifier = Modifier.height(2.dp))
+
+                Text(
+                    text = "Time: ${row.timestamp} (${row.videoElapsed})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.6f)
+                )
+
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Closeness: ${row.closenessFramePct}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+                    Text(
+                        text = "Clarity: ${row.clarityScore}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.8f)
+                    )
+                }
+
+                if (row.gpsLat.isNotEmpty() && row.gpsLng.isNotEmpty()) {
+                    Text(
+                        text = "📍 GPS: ${row.gpsLat}, ${row.gpsLng}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.5f),
+                        modifier = Modifier.padding(top = 2.dp)
+                    )
                 }
             }
+
             val imgFile = remember(row.imagePath) { File(row.imagePath) }
             val bmp = rememberFileBitmap(imgFile)
-            if (bmp != null) {
+            if (bmp != null || imgFile.exists()) {
                 Box(
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.DarkGray)
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.Black)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.3f), RoundedCornerShape(8.dp))
                         .clickable { onImageTap(imgFile) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Image(bmp.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = "Crop Image",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Icon(Icons.Default.Description, "File", tint = Color.Gray)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                            .padding(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Tap to View",
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
                 }
             }
         }
