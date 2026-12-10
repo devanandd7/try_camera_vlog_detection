@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -104,7 +107,9 @@ private data class FaceMeta(
     val label: String,
     val timestamp: String,
     val closenessPct: String,
-    val clarity: String
+    val clarity: String,
+    val gpsLat: String = "",
+    val gpsLng: String = ""
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -500,6 +505,31 @@ private fun FacePagerScreen(files: List<File>, start: Int, onClose: () -> Unit) 
                     Text("Label: ${meta.label}", color = Color.White, style = MaterialTheme.typography.titleSmall)
                     Text("Closeness: ${meta.closenessPct}%   Clarity: ${meta.clarity}", color = Color.White, style = MaterialTheme.typography.bodySmall)
                     Text("Time: ${meta.timestamp}", color = Color.White, style = MaterialTheme.typography.bodySmall)
+                    if (meta.gpsLat.isNotBlank() && meta.gpsLng.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        val context = LocalContext.current
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFFFFC107).copy(alpha = 0.25f))
+                                .clickable { openMaps(context, meta.gpsLat, meta.gpsLng, meta.label) }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = "Open Maps",
+                                tint = Color(0xFFFFC107),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "${meta.gpsLat}, ${meta.gpsLng}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFFD54F)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -629,6 +659,31 @@ private fun CsvRowCard(row: CsvRow, onImageTap: (File) -> Unit) {
                     Text("Closeness: ${row.closenessPx} (${row.closenessFramePct}%)", style = MaterialTheme.typography.bodySmall)
                     Text("Clarity: ${row.clarityScore}   Conf: ${row.confidence}", style = MaterialTheme.typography.bodySmall)
                 }
+                if (row.gpsLat.isNotBlank() && row.gpsLng.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    val context = LocalContext.current
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFF2E7D32).copy(alpha = 0.25f))
+                            .clickable { openMaps(context, row.gpsLat, row.gpsLng, row.labelOrPlate) }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LocationOn,
+                            contentDescription = "Open Maps",
+                            tint = Color(0xFF4CAF50),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "${row.gpsLat}, ${row.gpsLng}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF81C784)
+                        )
+                    }
+                }
             }
             val imgFile = remember(row.imagePath) { File(row.imagePath) }
             val bmp = rememberFileBitmap(imgFile)
@@ -739,13 +794,33 @@ private fun countEvents(file: File): Pair<Int, Int> {
 private fun faceMeta(file: File): FaceMeta {
     val name = file.nameWithoutExtension
     val parts = name.split("_")
-    // Filename: <label>_ID<id>_<yyyyMMdd>_<HHmmss>_<closenessPct>_<clarity>
+    val gpsIdx = parts.indexOf("GPS")
+    val lat = if (gpsIdx != -1 && gpsIdx + 1 < parts.size) parts[gpsIdx + 1] else ""
+    val lng = if (gpsIdx != -1 && gpsIdx + 2 < parts.size) parts[gpsIdx + 2] else ""
+
     return FaceMeta(
         label = file.parentFile?.name ?: parts.getOrElse(0) { "" },
         timestamp = if (parts.size >= 4) parts[2] + "_" + parts[3] else "",
         closenessPct = parts.getOrElse(4) { "" },
-        clarity = parts.getOrElse(5) { "" }
+        clarity = parts.getOrElse(5) { "" },
+        gpsLat = lat,
+        gpsLng = lng
     )
+}
+
+private fun openMaps(context: android.content.Context, lat: String, lng: String, title: String) {
+    if (lat.isNotBlank() && lng.isNotBlank()) {
+        try {
+            val uri = Uri.parse("geo:$lat,$lng?q=$lat,$lng($title)")
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            try {
+                val webUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+                context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, webUri))
+            } catch (_: Exception) {}
+        }
+    }
 }
 
 private fun formatDuration(ms: Long): String {

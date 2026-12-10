@@ -445,7 +445,10 @@ fun CameraScreen() {
                         val extra = (deviceDegrees(targetRotationDegrees) -
                             deviceDegrees(previewView.display?.rotation ?: 0) + 360) % 360
                         val save = cameraMode == CameraMode.PHOTO || isRecording
-                        pipeline.submit(screen, extra, save, lockedFaceIds, lockedPlates) { result ->
+                        val gps = LocationHelper.lastKnown(context)
+                        val gpsLat = gps?.first?.let { String.format(Locale.US, "%.5f", it) } ?: ""
+                        val gpsLng = gps?.second?.let { String.format(Locale.US, "%.5f", it) } ?: ""
+                        pipeline.submit(screen, extra, save, lockedFaceIds, lockedPlates, gpsLat, gpsLng) { result ->
                             mlFrameWidth = screen.width
                             mlFrameHeight = screen.height
                             detectedFaces = result.faces

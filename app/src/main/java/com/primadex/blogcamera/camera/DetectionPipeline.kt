@@ -108,6 +108,7 @@ class DetectionPipeline(
     fun submit(
         screen: Bitmap, extraRotation: Int, save: Boolean,
         lockedFaces: MutableSet<Int>, lockedPlates: MutableSet<String>,
+        gpsLat: String = "", gpsLng: String = "",
         onResult: (PipelineResult) -> Unit
     ) {
         val turn = Matrix().apply { postRotate(extraRotation.toFloat()) }
@@ -129,7 +130,7 @@ class DetectionPipeline(
             plateThread.execute {
                 val saved = mutableListOf<SavedHit>()
                 try {
-                    lastPlates = plates(world, save, lockedPlates, saved, toScreen, now)
+                    lastPlates = plates(world, save, lockedPlates, saved, toScreen, now, gpsLat, gpsLng)
                     onResult(PipelineResult(lastFaces, lastPlates, saved))
                     Log.d("PipelineSpeed", "plate=${SystemClock.elapsedRealtime() - now}ms")
                 } catch (e: Exception) {
@@ -145,7 +146,7 @@ class DetectionPipeline(
                 val saved = mutableListOf<SavedHit>()
                 try {
                     faceTracks.values.removeAll { now - it.seen > TRACK_TTL_MS }
-                    lastFaces = faces(world, save, lockedFaces, saved, toScreen, now)
+                    lastFaces = faces(world, save, lockedFaces, saved, toScreen, now, gpsLat, gpsLng)
                     onResult(PipelineResult(lastFaces, lastPlates, saved))
                     Log.d("PipelineSpeed", "face=${SystemClock.elapsedRealtime() - now}ms")
                 } catch (e: Exception) {
@@ -159,7 +160,7 @@ class DetectionPipeline(
 
     private fun faces(
         world: Bitmap, save: Boolean, locked: MutableSet<Int>, saved: MutableList<SavedHit>,
-        toScreen: (Rect) -> Rect, now: Long
+        toScreen: (Rect) -> Rect, now: Long, gpsLat: String = "", gpsLng: String = ""
     ): List<DetectedFaceInfo> {
         val scale = minOf(1f, 1280f / maxOf(world.width, world.height))
         val small = Bitmap.createScaledBitmap(
@@ -203,7 +204,8 @@ class DetectionPipeline(
                 ) {
                     val pct = pct(box, world)
                     val dir = File(baseDir, "Faces/$label")
-                    val file = File(dir, "${label}_ID${id}_${stamp()}_${fmt(pct)}_${fmt(sharp)}.jpg")
+                    val gpsSuffix = if (gpsLat.isNotBlank() && gpsLng.isNotBlank()) "_GPS_${gpsLat}_${gpsLng}" else ""
+                    val file = File(dir, "${label}_ID${id}_${stamp()}_${fmt(pct)}_${fmt(sharp)}${gpsSuffix}.jpg")
                     if (write(crop, file)) {
                         locked.add(id)
                         saved += SavedHit(true, label, file, box.width(), box.height(),
@@ -217,7 +219,7 @@ class DetectionPipeline(
 
     private fun plates(
         world: Bitmap, save: Boolean, locked: MutableSet<String>, saved: MutableList<SavedHit>,
-        toScreen: (Rect) -> Rect, now: Long
+        toScreen: (Rect) -> Rect, now: Long, gpsLat: String = "", gpsLng: String = ""
     ): List<DetectedVehicleInfo> {
         // Every second pass looks at the centre only, so far plates look bigger.
         zoomPass = !zoomPass
@@ -255,31 +257,38 @@ class DetectionPipeline(
             val best = track.best()!!
             val sure = best.value.conf >= SURE_CONF ||
                 (best.value.count >= 2 && best.value.conf >= AGREE_CONF)
-            if (sure && save) savePlate(best.key, best.value, locked, saved)
+            if (sure && save) savePlate(best.key, best.value, locked, saved, gpsLat, gpsLng)
         }
 
         // Vehicle has left the frame: keep its best read if it was good enough.
         plateTracks.removeAll { t ->
             val gone = now - t.seen > TRACK_TTL_MS
             if (gone && save) t.best()?.let {
-                if (it.value.conf >= LEFT_CONF) savePlate(it.key, it.value, locked, saved)
+                if (it.value.conf >= LEFT_CONF) savePlate(it.key, it.value, locked, saved, gpsLat, gpsLng)
             }
             gone
         }
 
         return plateTracks.filter { now - it.seen <= SHOW_MS }.map {
-            DetectedVehicleInfo(toScreen(it.box), it.best()?.key ?: "reading…", "Vehicle")
+            // Move the box to where the plate is now, not where it was when the frame was taken.
+            val ahead = (SystemClock.elapsedRealtime() - it.seen).coerceAtMost(300L)
+            val predicted = Rect(it.box).apply {
+                offset((it.vx * ahead).toInt(), (it.vy * ahead).toInt())
+            }
+            DetectedVehicleInfo(toScreen(predicted), it.best()?.key ?: "reading…", "Vehicle")
         }
     }
 
     private fun savePlate(
-        text: String, read: Read, locked: MutableSet<String>, saved: MutableList<SavedHit>
+        text: String, read: Read, locked: MutableSet<String>, saved: MutableList<SavedHit>,
+        gpsLat: String = "", gpsLng: String = ""
     ) {
         // Skip repeats that differ by only one character.
         if (locked.any { old -> old.length == text.length && old.indices.count { old[it] != text[it] } <= 1 }) return
         val image = read.crop ?: return
+        val gpsSuffix = if (gpsLat.isNotBlank() && gpsLng.isNotBlank()) "_GPS_${gpsLat}_${gpsLng}" else ""
         val file = File(baseDir,
-            "Vehicles/Plate_${text}_${stamp()}_${fmt(read.pct)}_${fmt(read.conf)}.jpg")
+            "Vehicles/Plate_${text}_${stamp()}_${fmt(read.pct)}_${fmt(read.conf)}${gpsSuffix}.jpg")
         if (write(image, file)) {
             locked.add(text)
             saved += SavedHit(false, text, file, read.width, read.height,
@@ -383,7 +392,9 @@ class DetectionPipeline(
                     lowest = minOf(lowest, value)
                     if (alphabet[best] != '_') text.append(alphabet[best])
                 }
-                IndianPlate.normalize(text.toString())?.let { it to lowest }
+                val plate = IndianPlate.normalize(text.toString())
+                Log.d("PlateOCR", "width=${crop.width} raw=$text conf=$lowest ok=$plate")
+                plate?.let { it to lowest }
             }
         }
     }
