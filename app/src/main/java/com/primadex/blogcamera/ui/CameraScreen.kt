@@ -52,11 +52,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.input.pointer.pointerInput
@@ -99,6 +102,31 @@ import java.util.concurrent.atomic.AtomicLong
 enum class CameraMode {
     PHOTO, VIDEO
 }
+
+enum class YoutubeWindowState {
+    CLOSED,
+    EXPANDED,
+    MINIMIZED
+}
+
+val PictureInPictureIcon: ImageVector
+    get() {
+        if (_pipIcon != null) return _pipIcon!!
+        _pipIcon = ImageVector.Builder(
+            name = "PictureInPicture",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 640f,
+            viewportHeight = 640f
+        ).addPath(
+            pathData = PathParser().parsePathString(
+                "M512 96C547.3 96 576 124.7 576 160L576 272L512 272L512 160L128 160L128 480L272 480L272 544L128 544L121.5 543.7C91.4 540.6 67.4 516.7 64.4 486.6L64 480L64 160C64 126.9 89.2 99.6 121.5 96.3L128 96L512 96zM528 320C554.5 320 576 341.5 576 368L576 496C576 522.5 554.5 544 528 544L368 544C341.5 544 320 522.5 320 496L320 368C320 341.5 341.5 320 368 320L528 320z"
+            ).toNodes(),
+            fill = SolidColor(Color.White)
+        ).build()
+        return _pipIcon!!
+    }
+private var _pipIcon: ImageVector? = null
 
 data class DetectedFaceInfo(
     val boundingBox: android.graphics.Rect,
@@ -164,7 +192,7 @@ fun CameraScreen() {
     var uploadedUri by remember { mutableStateOf<Uri?>(null) }
     var showComparisonDialog by remember { mutableStateOf(false) }
     var showGalleryViewer by remember { mutableStateOf(false) }
-    var showYoutubePopup by remember { mutableStateOf(false) }
+    var youtubeState by remember { mutableStateOf(YoutubeWindowState.CLOSED) }
 
     // Optional: dim controls after 3s of inactivity while recording.
     var controlsDimmed by remember { mutableStateOf(false) }
@@ -336,9 +364,11 @@ fun CameraScreen() {
         return
     }
 
-    if (showYoutubePopup) {
-        YoutubeWebviewPopup(onDismiss = { showYoutubePopup = false })
-    }
+    YoutubeOverlayController(
+        windowState = youtubeState,
+        animatedUiRotation = animatedUiRotation,
+        onStateChange = { youtubeState = it }
+    )
 
     Box(
         modifier = Modifier
@@ -924,16 +954,22 @@ fun CameraScreen() {
                         }
                     )
 
-                    GlassChip(
-                        text = "▶ YouTube",
-                        textColor = Color(0xFFFF1744),
-                        borderColor = Color(0xFFFF1744).copy(alpha = 0.7f),
-                        rotation = animatedUiRotation,
-                        onClick = {
-                            controlsDimmed = false
-                            showYoutubePopup = true
-                        }
-                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.5f))
+                            .clickable {
+                                controlsDimmed = false
+                                youtubeState = if (youtubeState == YoutubeWindowState.CLOSED) {
+                                    YoutubeWindowState.EXPANDED
+                                } else {
+                                    YoutubeWindowState.CLOSED
+                                }
+                            }
+                            .padding(6.dp)
+                    ) {
+                        YoutubeBrandIcon(rotation = animatedUiRotation)
+                    }
                 }
             }
 
@@ -1584,97 +1620,305 @@ fun openGoogleMaps(context: Context, lat: Double, lng: Double) {
     }
 }
 
+@Composable
+private fun YoutubeBrandIcon(
+    modifier: Modifier = Modifier,
+    rotation: Float = 0f
+) {
+    Box(
+        modifier = modifier
+            .size(36.dp, 25.dp)
+            .graphicsLayer { rotationZ = rotation }
+            .clip(RoundedCornerShape(7.dp))
+            .background(Color(0xFFFF0000)),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(11.dp)) {
+            val path = Path().apply {
+                moveTo(0f, 0f)
+                lineTo(size.width, size.height / 2f)
+                lineTo(0f, size.height)
+                close()
+            }
+            drawPath(path, Color.White)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun YoutubeWebviewPopup(onDismiss: () -> Unit) {
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+private fun YoutubeOverlayController(
+    windowState: YoutubeWindowState,
+    animatedUiRotation: Float,
+    onStateChange: (YoutubeWindowState) -> Unit
+) {
+    if (windowState == YoutubeWindowState.CLOSED) return
 
-    BackHandler {
-        val wv = webViewRef
-        if (wv != null && wv.canGoBack()) {
-            wv.goBack()
-        } else {
-            onDismiss()
+    val context = LocalContext.current
+
+    // Persistent WebView remembered so playback never resets during resize / minimize / expand
+    var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+    var isPlaying by remember { mutableStateOf(true) }
+
+    // Window size customization states
+    var widthFraction by remember { mutableFloatStateOf(0.92f) }
+    var heightFraction by remember { mutableFloatStateOf(0.78f) }
+    var isResizing by remember { mutableStateOf(false) }
+
+    // Initialize WebView once
+    val webView = remember {
+        WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    return false
+                }
+            }
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                mediaPlaybackRequiresUserGesture = false
+            }
+            loadUrl("https://m.youtube.com")
+            webViewInstance = this
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = false
-        )
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .fillMaxHeight(0.84f)
-                .clip(RoundedCornerShape(16.dp)),
-            color = Color(0xFF181818),
-            tonalElevation = 8.dp
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header Bar
-                TopAppBar(
-                    title = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.PlayArrow,
-                                contentDescription = null,
-                                tint = Color(0xFFFF0000),
-                                modifier = Modifier.size(24.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "YouTube",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { webViewRef?.reload() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = Color.White)
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = Color(0xFF212121)
-                    )
-                )
+    DisposableEffect(Unit) {
+        onDispose {
+            try {
+                webView.stopLoading()
+                webView.destroy()
+            } catch (_: Exception) {}
+        }
+    }
 
-                // WebView pre-loading m.youtube.com
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(
-                                    view: WebView?,
-                                    request: WebResourceRequest?
-                                ): Boolean {
-                                    return false
+    BackHandler(enabled = windowState != YoutubeWindowState.CLOSED) {
+        val wv = webViewInstance
+        if (windowState == YoutubeWindowState.EXPANDED && wv != null && wv.canGoBack()) {
+            wv.goBack()
+        } else if (windowState == YoutubeWindowState.EXPANDED) {
+            onStateChange(YoutubeWindowState.MINIMIZED)
+        } else {
+            onStateChange(YoutubeWindowState.CLOSED)
+        }
+    }
+
+    if (windowState == YoutubeWindowState.MINIMIZED) {
+        // Top Mini Navbar / Music Player Pill
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 8.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Black.copy(alpha = 0.88f),
+                border = BorderStroke(1.5.dp, Color(0xFFFF0000).copy(alpha = 0.7f)),
+                shadowElevation = 8.dp,
+                modifier = Modifier
+                    .graphicsLayer { rotationZ = animatedUiRotation }
+                    .padding(horizontal = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Left: YouTube Brand Icon
+                    YoutubeBrandIcon(rotation = 0f)
+
+                    // Text
+                    Text(
+                        text = "YouTube Playing",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    // Play / Pause Toggle JS
+                    IconButton(
+                        onClick = {
+                            isPlaying = !isPlaying
+                            val js = if (isPlaying) {
+                                "document.querySelector('video')?.play();"
+                            } else {
+                                "document.querySelector('video')?.pause();"
+                            }
+                            webViewInstance?.evaluateJavascript(js, null)
+                        },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Play/Pause",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    // Maximize / Expand Button (PiP Icon from SVG)
+                    IconButton(
+                        onClick = { onStateChange(YoutubeWindowState.EXPANDED) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = PictureInPictureIcon,
+                            contentDescription = "Expand",
+                            tint = Accent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    // Close Button
+                    IconButton(
+                        onClick = { onStateChange(YoutubeWindowState.CLOSED) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Close",
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    } else if (windowState == YoutubeWindowState.EXPANDED) {
+        // Floating Popup Window
+        Dialog(
+            onDismissRequest = { onStateChange(YoutubeWindowState.CLOSED) },
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = false
+            )
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(widthFraction)
+                    .fillMaxHeight(heightFraction)
+                    .graphicsLayer { rotationZ = animatedUiRotation }
+                    .clip(RoundedCornerShape(16.dp)),
+                color = Color(0xFF181818),
+                tonalElevation = 8.dp,
+                border = BorderStroke(1.5.dp, Color(0xFFFF0000).copy(alpha = 0.5f))
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Header Bar
+                    TopAppBar(
+                        title = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                YoutubeBrandIcon(rotation = 0f)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "YouTube",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White
+                                )
+                            }
+                        },
+                        actions = {
+                            // Resize Toggle Button
+                            IconButton(
+                                onClick = { isResizing = !isResizing }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = "Customize Size",
+                                    tint = if (isResizing) Accent else Color.White
+                                )
+                            }
+
+                            // PiP Button (Minimizes to top Mini Player)
+                            IconButton(
+                                onClick = { onStateChange(YoutubeWindowState.MINIMIZED) }
+                            ) {
+                                Icon(
+                                    imageVector = PictureInPictureIcon,
+                                    contentDescription = "Minimize to PiP",
+                                    tint = Color.White
+                                )
+                            }
+
+                            // Refresh Button
+                            IconButton(
+                                onClick = { webViewInstance?.reload() }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Refresh,
+                                    contentDescription = "Refresh",
+                                    tint = Color.White
+                                )
+                            }
+
+                            // Close Button
+                            IconButton(
+                                onClick = { onStateChange(YoutubeWindowState.CLOSED) }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close",
+                                    tint = Color.White
+                                )
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color(0xFF212121)
+                        )
+                    )
+
+                    // Size Customization Slider Controls Bar
+                    if (isResizing) {
+                        Surface(
+                            color = Color(0xFF282828),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("W", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Slider(
+                                        value = widthFraction,
+                                        onValueChange = { widthFraction = it },
+                                        valueRange = 0.5f..0.98f,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text("H", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Slider(
+                                        value = heightFraction,
+                                        onValueChange = { heightFraction = it },
+                                        valueRange = 0.4f..0.92f,
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                             }
-                            settings.apply {
-                                javaScriptEnabled = true
-                                domStorageEnabled = true
-                                loadWithOverviewMode = true
-                                useWideViewPort = true
-                                mediaPlaybackRequiresUserGesture = false
-                            }
-                            loadUrl("https://m.youtube.com")
-                            webViewRef = this
                         }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+
+                    // WebView Container
+                    Box(modifier = Modifier.weight(1f)) {
+                        AndroidView(
+                            factory = { webView },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
             }
         }
     }
