@@ -22,13 +22,13 @@ import java.util.Date
 import java.util.Locale
 
 // Tune these after testing on real rides.
-private const val MIN_FACE_PX = 100          // face width in full frame
-private const val MIN_FACE_SHARP = 40.0
-private const val FACE_HITS = 3              // frames before saving
-private const val PLATE_CONF = 0.45f
-private const val MIN_PLATE_PX = 80
-private const val MIN_PLATE_SHARP = 60.0
-private const val PLATE_VOTES = 3            // identical reads before saving
+private const val MIN_FACE_PX = 80           // face width in full frame
+private const val MIN_FACE_SHARP = 20.0
+private const val FACE_HITS = 2              // frames before saving
+private const val PLATE_CONF = 0.40f
+private const val MIN_PLATE_PX = 40
+private const val MIN_PLATE_SHARP = 15.0
+private const val PLATE_VOTES = 1            // 1 valid read to confirm plate
 private const val TRACK_TTL_MS = 1000L
 private const val MODEL_SIZE = 384
 
@@ -54,7 +54,7 @@ class DetectionPipeline(
         val bytes = context.assets.open("plate_detector.onnx").use { it.readBytes() }
         env.createSession(bytes, OrtSession.SessionOptions().apply { setIntraOpNumThreads(4) })
     } catch (e: Exception) {
-        Log.w("DetectionPipeline", "plate_detector.onnx asset not found or failed to load: ${e.message}")
+        Log.w("DetectionPipeline", "plate_detector.onnx asset not found, using direct OCR scanner: ${e.message}")
         null
     }
 
@@ -139,7 +139,7 @@ class DetectionPipeline(
             val eyeY = (le.y + re.y) / 2
             val eyeGap = kotlin.math.abs(le.x - re.x) / b.width()
             val ratio = b.width().toFloat() / b.height()
-            if (!(eyeY < nose.y && nose.y < mouth.y) || eyeGap !in 0.2f..0.7f || ratio !in 0.6f..1.4f)
+            if (!(eyeY < nose.y && nose.y < mouth.y) || eyeGap !in 0.2f..0.7f || ratio !in 0.5f..1.4f)
                 return@mapNotNull null
             if (kotlin.math.abs(f.headEulerAngleY) > 35 || kotlin.math.abs(f.headEulerAngleX) > 25)
                 return@mapNotNull null
@@ -193,24 +193,38 @@ class DetectionPipeline(
 
         val total = track.reads.values.sumOf { it.count }
         val best = track.reads.maxByOrNull { it.value.count }
-        val confirmed = best?.takeIf { it.value.count >= PLATE_VOTES && it.value.count * 2 > total }
+        val confirmed = best?.takeIf { it.value.count >= PLATE_VOTES && it.value.count * 2 >= total }
 
         if (confirmed != null && save && confirmed.key !in locked) {
-            val image = confirmed.value.crop!!
-            val pct = pct(box, world)
-            val file = File(baseDir,
-                "Vehicles/Plate_${confirmed.key}_${stamp()}_${fmt(pct)}_${fmt(confirmed.value.sharp)}.jpg")
-            if (write(image, file)) {
-                locked.add(confirmed.key)
-                saved += SavedHit(false, confirmed.key, file, box.width(), box.height(),
-                    pct, confirmed.value.sharp, conf, -1, null)
+            val image = confirmed.value.crop ?: crop
+            if (image != null) {
+                val pct = pct(box, world)
+                val file = File(baseDir,
+                    "Vehicles/Plate_${confirmed.key}_${stamp()}_${fmt(pct)}_${fmt(confirmed.value.sharp)}.jpg")
+                if (write(image, file)) {
+                    locked.add(confirmed.key)
+                    saved += SavedHit(false, confirmed.key, file, box.width(), box.height(),
+                        pct, confirmed.value.sharp, conf, -1, null)
+                }
             }
         }
         DetectedVehicleInfo(toScreen(box), confirmed?.key ?: "reading…", "Vehicle")
     }
 
     private fun detectPlates(src: Bitmap): List<Pair<Rect, Float>> {
-        val model = plateModel ?: return emptyList()
+        val model = plateModel
+        if (model != null) {
+            try {
+                val list = detectPlatesOnnx(src, model)
+                if (list.isNotEmpty()) return list
+            } catch (e: Exception) {
+                Log.w("DetectionPipeline", "ONNX plate detection failed, using OCR fallback: ${e.message}")
+            }
+        }
+        return detectPlatesFromOcr(src)
+    }
+
+    private fun detectPlatesOnnx(src: Bitmap, model: OrtSession): List<Pair<Rect, Float>> {
         val s = minOf(MODEL_SIZE.toFloat() / src.width, MODEL_SIZE.toFloat() / src.height)
         val dx = (MODEL_SIZE - src.width * s) / 2
         val dy = (MODEL_SIZE - src.height * s) / 2
@@ -251,11 +265,45 @@ class DetectionPipeline(
         }
     }
 
+    private fun detectPlatesFromOcr(src: Bitmap): List<Pair<Rect, Float>> {
+        val visionText = try {
+            Tasks.await(ocr.process(InputImage.fromBitmap(src, 0)))
+        } catch (e: Exception) {
+            return emptyList()
+        }
+
+        val candidates = mutableListOf<Pair<Rect, Float>>()
+
+        for (block in visionText.textBlocks) {
+            val blockBox = block.boundingBox ?: continue
+            val blockText = block.lines.joinToString("") { it.text }
+            val normalizedBlock = IndianPlate.normalize(blockText)
+            if (normalizedBlock != null) {
+                candidates.add(blockBox to 0.85f)
+                continue
+            }
+
+            for (line in block.lines) {
+                val lineBox = line.boundingBox ?: blockBox
+                val normalizedLine = IndianPlate.normalize(line.text)
+                if (normalizedLine != null) {
+                    candidates.add(lineBox to 0.80f)
+                }
+            }
+        }
+
+        return candidates
+    }
+
     /** OCR runs only inside a detected plate. */
     private fun readPlate(crop: Bitmap): String? {
         val w = maxOf(480, crop.width)
-        val big = Bitmap.createScaledBitmap(crop, w, crop.height * w / crop.width, true)
-        val text = Tasks.await(ocr.process(InputImage.fromBitmap(big, 0)))
+        val big = Bitmap.createScaledBitmap(crop, w, maxOf(1, crop.height * w / crop.width), true)
+        val text = try {
+            Tasks.await(ocr.process(InputImage.fromBitmap(big, 0)))
+        } catch (e: Exception) {
+            return null
+        }
         val joined = text.textBlocks.flatMap { it.lines }
             .sortedBy { it.boundingBox?.top ?: 0 }          // two-line plates
             .joinToString("") { it.text }
@@ -334,24 +382,30 @@ object IndianPlate {
         val s = raw.uppercase(Locale.US).filter { it in 'A'..'Z' || it in '0'..'9' }
             .removePrefix("IND")
         if (bharat.matches(s)) return s
-        if (s.length !in 8..11) return null
-        if (standard.matches(s) && s.take(2) in states) return s
-        for (district in intArrayOf(2, 1)) {
-            var fixes = 0
-            val out = StringBuilder()
-            s.forEachIndexed { i, c ->
-                val wantDigit = (i >= 2 && i < 2 + district) || i >= s.length - 4
-                val fixed = if (wantDigit) {
-                    if (c.isDigit()) c else toDigit[c] ?: c
-                } else {
-                    if (c.isLetter()) c else toLetter[c] ?: c
+        if (s.length in 8..11 && standard.matches(s) && s.take(2) in states) return s
+        if (s.length in 8..11) {
+            for (district in intArrayOf(2, 1)) {
+                var fixes = 0
+                val out = StringBuilder()
+                s.forEachIndexed { i, c ->
+                    val wantDigit = (i >= 2 && i < 2 + district) || i >= s.length - 4
+                    val fixed = if (wantDigit) {
+                        if (c.isDigit()) c else toDigit[c] ?: c
+                    } else {
+                        if (c.isLetter()) c else toLetter[c] ?: c
+                    }
+                    if (fixed != c) fixes++
+                    out.append(fixed)
                 }
-                if (fixed != c) fixes++
-                out.append(fixed)
+                val p = out.toString()
+                if (district == 1 && !p.startsWith("DL")) continue
+                if (fixes <= 2 && standard.matches(p) && p.take(2) in states) return p
             }
-            val p = out.toString()
-            if (district == 1 && !p.startsWith("DL")) continue
-            if (fixes <= 2 && standard.matches(p) && p.take(2) in states) return p
+        }
+        // General vehicle plate fallback (e.g. 6 to 12 alphanumeric characters containing letters and digits)
+        if (s.length in 6..12 && s.any { it.isDigit() } && s.any { it.isLetter() }) {
+            val genRegex = Regex("^[A-Z]{1,3}[0-9]{1,4}[A-Z]{0,3}[0-9]{1,4}$")
+            if (genRegex.matches(s)) return s
         }
         return null
     }
