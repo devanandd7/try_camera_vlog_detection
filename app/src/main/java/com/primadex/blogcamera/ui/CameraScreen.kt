@@ -291,6 +291,23 @@ fun CameraScreen() {
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val saveExecutor = remember { Executors.newSingleThreadExecutor() }
 
+    LaunchedEffect(Unit) {
+        Thread {
+            try {
+                val bmp = context.assets.open("test.png").use { BitmapFactory.decodeStream(it) }
+                if (bmp != null) {
+                    repeat(3) {
+                        pipeline.submit(bmp, 0, true, mutableSetOf(), mutableSetOf()) { r ->
+                            Log.d("PlateTest", r.vehicles.joinToString { it.plateText })
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.d("PlateTest", "test.png asset not present: ${e.message}")
+            }
+        }.start()
+    }
+
     // Frame-skip throttles: keep ML Kit work bounded regardless of camera FPS.
     val lastFaceRunAt = remember { AtomicLong(0L) }
     val lastOcrRunAt = remember { AtomicLong(0L) }
@@ -420,7 +437,7 @@ fun CameraScreen() {
                 imageAnalysis.setAnalyzer(analysisExecutor) { proxy ->
                     try {
                         val now = SystemClock.elapsedRealtime()
-                        if (now - lastFaceRunAt.get() < FACE_INTERVAL_MS) return@setAnalyzer
+                        if (now - lastFaceRunAt.get() < 33L || !pipeline.canAccept()) return@setAnalyzer
                         lastFaceRunAt.set(now)
 
                         val screen = rotateBitmap(proxy.toBitmap(), proxy.imageInfo.rotationDegrees)
@@ -428,43 +445,43 @@ fun CameraScreen() {
                         val extra = (deviceDegrees(targetRotationDegrees) -
                             deviceDegrees(previewView.display?.rotation ?: 0) + 360) % 360
                         val save = cameraMode == CameraMode.PHOTO || isRecording
-                        val result = pipeline.process(screen, extra, save, lockedFaceIds, lockedPlates)
+                        pipeline.submit(screen, extra, save, lockedFaceIds, lockedPlates) { result ->
+                            mlFrameWidth = screen.width
+                            mlFrameHeight = screen.height
+                            detectedFaces = result.faces
+                            detectedVehicles = result.vehicles
 
-                        mlFrameWidth = screen.width
-                        mlFrameHeight = screen.height
-                        detectedFaces = result.faces
-                        detectedVehicles = result.vehicles
+                            for (hit in result.saved) {
+                                if (hit.isFace) {
+                                    when (hit.label) {
+                                        "Female" -> femaleCount++
+                                        "Child" -> childCount++
+                                        else -> maleCount++
+                                    }
+                                } else carCount++
 
-                        for (hit in result.saved) {
-                            if (hit.isFace) {
-                                when (hit.label) {
-                                    "Female" -> femaleCount++
-                                    "Child" -> childCount++
-                                    else -> maleCount++
+                                val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+                                val csv = activeVideoCsv ?: File(baseDir, "Logs/Photo_${day}_log.csv")
+                                val gps = LocationHelper.lastKnown(context)
+                                val start = recordingStartElapsed.get()
+                                val row = CsvLog.buildRow(
+                                    videoElapsedMs = if (start > 0L) SystemClock.elapsedRealtime() - start else 0L,
+                                    eventType = if (hit.isFace) "FACE" else "VEHICLE",
+                                    trackId = hit.trackId.toString(),
+                                    labelOrPlate = hit.label,
+                                    subType = if (hit.isFace) ageGroup(hit.age) else "Vehicle",
+                                    closenessPx = "${hit.width}x${hit.height}",
+                                    closenessFramePct = String.format(Locale.US, "%.2f", hit.framePct),
+                                    clarityScore = String.format(Locale.US, "%.1f", hit.sharpness),
+                                    confidence = String.format(Locale.US, "%.3f", hit.confidence),
+                                    gpsLat = gps?.first?.toString() ?: "",
+                                    gpsLng = gps?.second?.toString() ?: "",
+                                    imagePath = hit.file.absolutePath
+                                )
+                                ioScope.launch(csvWriter) {
+                                    if (!csv.exists()) csv.appendText(CsvLog.HEADER + "\n")
+                                    csv.appendText(row)
                                 }
-                            } else carCount++
-
-                            val day = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
-                            val csv = activeVideoCsv ?: File(baseDir, "Logs/Photo_${day}_log.csv")
-                            val gps = LocationHelper.lastKnown(context)
-                            val start = recordingStartElapsed.get()
-                            val row = CsvLog.buildRow(
-                                videoElapsedMs = if (start > 0L) SystemClock.elapsedRealtime() - start else 0L,
-                                eventType = if (hit.isFace) "FACE" else "VEHICLE",
-                                trackId = hit.trackId.toString(),
-                                labelOrPlate = hit.label,
-                                subType = if (hit.isFace) ageGroup(hit.age) else "Vehicle",
-                                closenessPx = "${hit.width}x${hit.height}",
-                                closenessFramePct = String.format(Locale.US, "%.2f", hit.framePct),
-                                clarityScore = String.format(Locale.US, "%.1f", hit.sharpness),
-                                confidence = String.format(Locale.US, "%.3f", hit.confidence),
-                                gpsLat = gps?.first?.toString() ?: "",
-                                gpsLng = gps?.second?.toString() ?: "",
-                                imagePath = hit.file.absolutePath
-                            )
-                            ioScope.launch(csvWriter) {
-                                if (!csv.exists()) csv.appendText(CsvLog.HEADER + "\n")
-                                csv.appendText(row)
                             }
                         }
                     } catch (e: Exception) {
