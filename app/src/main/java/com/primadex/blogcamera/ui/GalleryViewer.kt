@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
@@ -701,13 +702,36 @@ private fun CsvRowCard(row: CsvRow, onImageTap: (File) -> Unit) {
                     )
                 }
 
-                if (row.gpsLat.isNotEmpty() && row.gpsLng.isNotEmpty()) {
-                    Text(
-                        text = "📍 GPS: ${row.gpsLat}, ${row.gpsLng}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.5f),
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
+                val lat = row.gpsLat.toDoubleOrNull()
+                val lng = row.gpsLng.toDoubleOrNull()
+                if (lat != null && lng != null) {
+                    val context = LocalContext.current
+                    Surface(
+                        onClick = { openGoogleMaps(context, lat, lng) },
+                        shape = CircleShape,
+                        color = Color(0xFF4CAF50).copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, Color(0xFF4CAF50)),
+                        modifier = Modifier.padding(top = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.LocationOn,
+                                contentDescription = "Maps",
+                                tint = Color(0xFF4CAF50),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Maps (${row.gpsLat.take(6)}, ${row.gpsLng.take(6)})",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
 

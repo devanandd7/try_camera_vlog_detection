@@ -2,6 +2,7 @@ package com.primadex.blogcamera.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -833,29 +834,50 @@ fun CameraScreen() {
             Box(
                 modifier = Modifier.fillMaxWidth()
             ) {
-                // Left: Flash toggle
-                GlassIconButton(
-                    icon = when (flashMode) {
-                        ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
-                        ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
-                        else -> Icons.Default.FlashOff
-                    },
-                    contentDescription = "Flash",
-                    tint = if (flashMode != ImageCapture.FLASH_MODE_OFF) Accent else Color.White,
-                    rotation = animatedUiRotation,
-                    onClick = {
-                        controlsDimmed = false
-                        flashMode = when (flashMode) {
-                            ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
-                            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
-                            else -> ImageCapture.FLASH_MODE_OFF
+                // Left: Flash toggle + Location button
+                Row(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GlassIconButton(
+                        icon = when (flashMode) {
+                            ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
+                            ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
+                            else -> Icons.Default.FlashOff
+                        },
+                        contentDescription = "Flash",
+                        tint = if (flashMode != ImageCapture.FLASH_MODE_OFF) Accent else Color.White,
+                        rotation = animatedUiRotation,
+                        onClick = {
+                            controlsDimmed = false
+                            flashMode = when (flashMode) {
+                                ImageCapture.FLASH_MODE_OFF -> ImageCapture.FLASH_MODE_ON
+                                ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_AUTO
+                                else -> ImageCapture.FLASH_MODE_OFF
+                            }
+                            prefs.edit().putInt("flash_mode", flashMode).apply()
+                            imageCapture?.flashMode = flashMode
+                            camera?.cameraControl?.enableTorch(flashMode == ImageCapture.FLASH_MODE_ON)
                         }
-                        prefs.edit().putInt("flash_mode", flashMode).apply()
-                        imageCapture?.flashMode = flashMode
-                        camera?.cameraControl?.enableTorch(flashMode == ImageCapture.FLASH_MODE_ON)
-                    },
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
+                    )
+
+                    GlassIconButton(
+                        icon = Icons.Default.LocationOn,
+                        contentDescription = "Location",
+                        tint = Accent,
+                        rotation = animatedUiRotation,
+                        onClick = {
+                            controlsDimmed = false
+                            val loc = LocationHelper.lastKnown(context)
+                            if (loc != null) {
+                                openGoogleMaps(context, loc.first, loc.second)
+                            } else {
+                                Toast.makeText(context, "Fetching GPS location...", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                }
 
                 // Right: Stat Chips (Face count / Vehicle count / YouTube live toggles)
                 Row(
@@ -1523,5 +1545,30 @@ private fun startVideoRecording(
                 }
             }
         }
+    }
+}
+
+fun openGoogleMaps(context: Context, lat: Double, lng: Double) {
+    try {
+        val uri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(VlogCam+Location)")
+        val mapIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+            setPackage("com.google.android.apps.maps")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (mapIntent.resolveActivity(context.packageManager) != null) {
+            context.startActivity(mapIntent)
+        } else {
+            val browserUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+            context.startActivity(Intent(Intent.ACTION_VIEW, browserUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
+    } catch (e: Exception) {
+        try {
+            val browserUri = Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lng")
+            context.startActivity(Intent(Intent.ACTION_VIEW, browserUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        } catch (_: Exception) {}
     }
 }
